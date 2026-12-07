@@ -1,10 +1,14 @@
 /**
- * Comic Guard — content.js   (v2)
+ * Sentinel — content.js   (v4)
  * Nerdy Prince · isolated-world brain.
  *
- * Owns the interactive approval panel, click/form interception, the toast UI,
- * the blocked-activity log and cosmetic cleanup. Talks to the MAIN-world guard
+ * Owns the interactive approval panel, click/form interception, the toast UI, the
+ * blocked-activity log and cosmetic cleanup. Talks to the MAIN-world guard
  * (injected.js) over postMessage and to the service worker over chrome.runtime.
+ *
+ * v4 fixes the "I allow it and it still blocks me" failure: an approval is sent to
+ * the service worker as a *chain* of allowed hops with a short TTL, so a site that
+ * re-attempts the redirect a moment later simply proceeds.
  */
 (function () {
   'use strict';
@@ -12,7 +16,7 @@
   if (window.__npGuardContent) return;
   window.__npGuardContent = true;
 
-  const C = window.ComicGuardCore;
+  const C = window.SentinelCore;
   if (!C) {
     try { document.documentElement.setAttribute('data-np-content', 'no-core'); } catch (e) {}
     return;
@@ -33,16 +37,18 @@
     guardOverlays: true,
     cosmetics: true,
     guardNavigation: true,
+    navGuardMode: 'smart',
     allowSameOrigin: true,
     allowSameSite: true,
     allowlist: [],
     customBlocklist: [],
-    countdownSeconds: 12
+    countdownSeconds: 14
   };
 
   let cfg = Object.assign({}, DEFAULTS);
   let nonce = '';
   let prepared = false;
+  const sessionAllowed = new Set();
 
   /* ------------------------------------------------------------------ *
    * Bridge to the MAIN world
@@ -77,48 +83,52 @@
   .np-root {
     position: fixed; top: 14px; right: 14px; z-index: 2147483647;
     display: flex; flex-direction: column; gap: 10px;
-    width: 380px; max-width: calc(100vw - 28px);
+    width: 392px; max-width: calc(100vw - 28px);
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     direction: rtl; pointer-events: none; color: #eef2fb;
   }
   .np-card, .np-toast {
     pointer-events: auto; position: relative; overflow: hidden;
-    background: linear-gradient(160deg, rgba(23,29,42,.985), rgba(11,15,23,.985));
-    border: 1px solid rgba(126,155,226,.34);
-    border-radius: 14px; padding: 13px 14px 12px;
-    box-shadow: 0 22px 60px rgba(0,0,0,.62), inset 0 1px 0 rgba(255,255,255,.05);
+    background: linear-gradient(160deg, rgba(18,23,34,.985), rgba(8,11,18,.985));
+    border: 1px solid rgba(120,150,225,.34);
+    border-radius: 15px; padding: 14px 15px 13px;
+    box-shadow: 0 24px 64px rgba(0,0,0,.66), inset 0 1px 0 rgba(255,255,255,.05);
     animation: np-in .26s cubic-bezier(.2,.9,.3,1.2) both;
   }
   .np-card::before {
     content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
-    background: linear-gradient(90deg, #ffcf6b, #a67bff 45%, #5b8cff);
+    background: linear-gradient(90deg, #56e1c0, #5b8cff 45%, #a67bff);
   }
+  .np-card.np-danger::before { background: linear-gradient(90deg, #ff5c7a, #a67bff 55%, #5b8cff); }
   .np-card.np-leaving { animation: np-out .18s ease forwards; }
   @keyframes np-in { from { opacity: 0; transform: translateY(-10px) scale(.97); } to { opacity: 1; transform: none; } }
   @keyframes np-out { to { opacity: 0; transform: translateY(-8px) scale(.98); } }
-  .np-brand { display: flex; align-items: center; gap: 7px; font-size: 10.5px; letter-spacing: .3px; color: #ffd98a; margin-bottom: 7px; }
-  .np-mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #a67bff, #5b8cff); color: #fff; font-size: 11px; font-weight: 800; box-shadow: 0 2px 10px rgba(91,140,255,.45); }
-  .np-sep { color: #5c6780; } .np-action { color: #b9c6e2; }
+  .np-brand { display: flex; align-items: center; gap: 7px; font-size: 10.5px; letter-spacing: .3px; color: #8df0d6; margin-bottom: 8px; }
+  .np-mark { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #34d3a6, #5b8cff); color: #04121a; font-size: 11px; font-weight: 800; box-shadow: 0 2px 12px rgba(52,211,166,.5); }
+  .np-sep { color: #586278; } .np-action { color: #b9c6e2; }
   .np-links { margin-inline-start: auto; display: inline-flex; gap: 5px; }
   .np-gh { cursor: pointer; color: #a9bde5; font-size: 10px; border: 1px solid #334261; border-radius: 999px; padding: 1px 8px; }
-  .np-gh:hover { color: #fff; border-color: #a67bff; }
-  .np-title { font-size: 13.5px; font-weight: 700; margin: 0 0 6px; line-height: 1.45; }
-  .np-url { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #bcd0ff; background: #0a0e17; border: 1px solid #26304a; border-radius: 8px; padding: 7px 9px; word-break: break-all; max-height: 58px; overflow: hidden; }
-  .np-meta { display: flex; gap: 6px; align-items: center; margin-top: 7px; font-size: 10.5px; color: #8f9cb5; }
-  .np-badge { background: #222c42; border: 1px solid #334261; border-radius: 999px; padding: 1px 8px; font: 10px ui-monospace, monospace; color: #a9bde5; }
-  .np-buttons { display: flex; gap: 6px; margin-top: 11px; }
-  .np-btn { flex: 1; border-radius: 8px; padding: 8px 6px; font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid transparent; font-family: inherit; color: #fff; transition: transform .12s ease, filter .12s ease; }
+  .np-gh:hover { color: #fff; border-color: #34d3a6; }
+  .np-title { font-size: 13.5px; font-weight: 700; margin: 0 0 7px; line-height: 1.5; }
+  .np-url { font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; color: #bcd0ff; background: #070a12; border: 1px solid #232d45; border-radius: 9px; padding: 8px 10px; word-break: break-all; max-height: 62px; overflow: hidden; }
+  .np-chain { margin-top: 6px; font: 10px ui-monospace, monospace; color: #7f8aa3; }
+  .np-chain b { color: #ff8fa6; font-weight: 600; }
+  .np-meta { display: flex; gap: 6px; align-items: center; margin-top: 8px; font-size: 10.5px; color: #8f9cb5; flex-wrap: wrap; }
+  .np-badge { background: #1c2740; border: 1px solid #334261; border-radius: 999px; padding: 1px 8px; font: 10px ui-monospace, monospace; color: #a9bde5; }
+  .np-badge.ad { background: #33202b; border-color: #5a2c3c; color: #ffb3c1; }
+  .np-buttons { display: flex; gap: 6px; margin-top: 12px; }
+  .np-btn { flex: 1; border-radius: 9px; padding: 9px 6px; font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid transparent; font-family: inherit; color: #fff; transition: transform .12s ease, filter .12s ease; white-space: nowrap; }
   .np-btn:hover { transform: translateY(-1px); filter: brightness(1.12); }
   .np-btn:active { transform: none; }
-  .np-btn.allow { background: linear-gradient(135deg, #a67bff, #5b8cff); box-shadow: 0 5px 16px rgba(91,140,255,.35); }
-  .np-btn.always { background: #1d2942; color: #cfe0ff; border-color: #3a5282; }
-  .np-btn.block { background: #2a1b25; color: #ffb3c1; border-color: #5a2c3c; flex: .85; }
-  .np-timer { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: linear-gradient(90deg, #ff5c7a, #a67bff); transform-origin: right center; }
-  .np-toast { padding: 9px 11px; font-size: 11.5px; border-right: 3px solid #ff5c7a; animation-duration: .22s; }
-  .np-toast strong { color: #ffd98a; font-weight: 700; }
-  .np-toast .np-url { margin-top: 5px; max-height: 34px; font-size: 10px; }
+  .np-btn.allow { background: linear-gradient(135deg, #2fd1a4, #5b8cff); color: #04121a; box-shadow: 0 6px 18px rgba(52,211,166,.35); }
+  .np-btn.always { background: #17263f; color: #cfe0ff; border-color: #3a5282; }
+  .np-btn.block { background: #2a1b25; color: #ffb3c1; border-color: #5a2c3c; flex: .8; }
+  .np-timer { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: linear-gradient(90deg, #56e1c0, #5b8cff); transform-origin: right center; }
+  .np-toast { padding: 10px 12px; font-size: 11.5px; border-right: 3px solid #ff5c7a; animation-duration: .22s; }
+  .np-toast strong { color: #8df0d6; font-weight: 700; }
+  .np-toast .np-url { margin-top: 5px; max-height: 36px; font-size: 10px; }
   .np-toast-actions { display: flex; gap: 6px; margin-top: 8px; }
-  .np-mini { border: 1px solid #3c5282; background: #22304c; color: #d6e5ff; border-radius: 6px; padding: 4px 9px; font: 10px/1 system-ui, sans-serif; cursor: pointer; }
+  .np-mini { border: 1px solid #34527f; background: #1c2942; color: #d6e5ff; border-radius: 7px; padding: 4px 10px; font: 10px/1 system-ui, sans-serif; cursor: pointer; }
   .np-mini:hover { filter: brightness(1.15); }
   @media (max-width: 430px) { .np-root { right: 8px; top: 8px; width: calc(100vw - 16px); } }
   `;
@@ -170,7 +180,7 @@
 
     const card = el('div', 'np-toast');
     const strong = el('strong');
-    strong.textContent = 'Nerdy Prince · ' + title;
+    strong.textContent = 'Sentinel · ' + title;
     card.appendChild(strong);
 
     if (detailUrl) {
@@ -185,7 +195,7 @@
       openBtn.type = 'button';
       openBtn.textContent = 'باز کن';
       openBtn.addEventListener('click', function () {
-        openUrl(opts.openUrl, true);
+        openApproved(opts.openUrl, opts.newTab === true);
         card.remove();
       });
       actions.appendChild(openBtn);
@@ -203,7 +213,7 @@
     if (actions.children.length) card.appendChild(actions);
 
     r.appendChild(card);
-    setTimeout(function () { if (card.parentNode) card.remove(); }, opts.long ? 7000 : 4500);
+    setTimeout(function () { if (card.parentNode) card.remove(); }, opts.long ? 8000 : 4800);
   }
 
   /* ------------------------------------------------------------------ *
@@ -211,21 +221,25 @@
    * ------------------------------------------------------------------ */
   const KIND_TITLE = {
     'external-click': 'این لینک شما را از سایت خارج می‌کند',
-    'redirect-param': 'این یک لینک واسطهٔ تبلیغاتی است',
+    'redirect-param': 'این لینک از یک واسطهٔ تبلیغاتی می‌گذرد',
     'meta-refresh': 'سایت می‌خواهد خودکار شما را جابه‌جا کند',
     'blocked-form': 'این فرم شما را به سایت دیگری می‌فرستد',
     'navigation-guard': 'یک ریدایرکت مشکوک متوقف شد',
-    'popup': 'سایت می‌خواهد پنجرهٔ جدید باز کند'
+    'popup': 'سایت می‌خواهد پنجرهٔ جدید باز کند',
+    'hijack': 'این کلیک شما را جای دیگری می‌فرستد'
   };
 
   let promptSeq = 0;
   const openCards = new Map();
+  let chainSeq = 0;
+
+  function newChainId() { return 'ch' + (++chainSeq) + '_' + Date.now().toString(36); }
 
   function requestApproval(info) {
     if (!IS_TOP) { report('blocked-redirect', info.url, info.host); return; }
     if (cfg.enabled === false || cfg.askBeforeRedirect === false) {
       report('blocked-redirect', info.url, info.host);
-      toast(info.blockedTitle || 'دسترسی مسدود شد', info.url, { openUrl: info.url });
+      toast(info.blockedTitle || 'دسترسی مسدود شد', info.url, { openUrl: info.url, long: true });
       return;
     }
     const r = ensureUI();
@@ -234,35 +248,60 @@
     const id = 'np_' + (++promptSeq) + '_' + Date.now().toString(36);
     const card = el('div', 'np-card');
     card.setAttribute('dir', 'rtl');
+    if (info.reason === 'known-ad' || info.viaAd || info.reason === 'known-gateway') card.classList.add('np-danger');
 
     const brand = el('div', 'np-brand');
-    brand.innerHTML = '<span class="np-mark">NP</span><span>Nerdy Prince</span><span class="np-sep">//</span><span>Comic Guard</span>';
+    brand.innerHTML = '<span class="np-mark">S</span><span>Nerdy Prince</span><span class="np-sep">//</span><span>Sentinel</span>';
     const links = el('span', 'np-links');
     const gh = el('span', 'np-gh');
     gh.textContent = 'GitHub ↗';
     gh.title = 'Nerdy Prince on GitHub';
-    gh.addEventListener('click', function () { openUrl('https://github.com/Nerdy-Prince/anti-redirect-shield', true); });
+    gh.addEventListener('click', function () { window.open('https://github.com/Nerdy-Prince/sentinel', '_blank', 'noopener'); });
     links.appendChild(gh);
     const tw = el('span', 'np-gh');
     tw.textContent = '𝕏 @Nerdy_Prince1';
     tw.title = '@Nerdy_Prince1 on X';
-    tw.addEventListener('click', function () { openUrl('https://x.com/Nerdy_Prince1', true); });
+    tw.addEventListener('click', function () { window.open('https://x.com/Nerdy_Prince1', '_blank', 'noopener'); });
     links.appendChild(tw);
     brand.appendChild(links);
+
     const title = el('div', 'np-title');
     title.textContent = KIND_TITLE[info.kind] || KIND_TITLE['external-click'];
+
     const urlBox = el('div', 'np-url');
     urlBox.textContent = info.url || '(نامشخص)';
+
+    card.appendChild(brand); card.appendChild(title); card.appendChild(urlBox);
+
+    // Show the full redirect chain when a link passed through gateways.
+    if (Array.isArray(info.chain) && info.chain.length > 1) {
+      const chainBox = el('div', 'np-chain');
+      chainBox.innerHTML = 'مسیر: <b>' + info.chain.map(function (h) {
+        return String(h).replace(/[<>&]/g, '');
+      }).join(' → ') + '</b>';
+      card.appendChild(chainBox);
+    }
+
     const meta = el('div', 'np-meta');
-    const reasonLabel = { 'known-ad': 'تبلیغ/ردیاب', 'blocklist': 'در لیست مسدود', 'external': 'دامنهٔ خارجی', 'unparseable': 'لینک نامعتبر', 'scheme': 'پروتکل ناامن' }[info.reason] || (info.reason || '');
-    meta.innerHTML = '<span>دلیل:</span><span class="np-badge"></span>';
+    const reasonLabel = {
+      'known-ad': 'تبلیغ/ردیاب', 'known-gateway': 'واسطهٔ تبلیغاتی', 'blocklist': 'در لیست مسدود',
+      'external': 'دامنهٔ خارجی', 'unparseable': 'لینک نامعتبر', 'scheme': 'پروتکل ناامن',
+      'click-diverged': 'مقصد با کلیک نمی‌خواند', 'auto-redirect': 'ریدایرکت خودکار'
+    }[info.reason] || (info.reason || '');
+    meta.innerHTML = '<span>دلیل:</span><span class="np-badge' + (info.viaAd ? ' ad' : '') + '"></span>';
     meta.querySelector('.np-badge').textContent = reasonLabel || info.via || 'redirect';
+    if (info.host) {
+      const hostBadge = el('span', 'np-badge');
+      hostBadge.textContent = info.host;
+      meta.appendChild(hostBadge);
+    }
+    card.appendChild(meta);
 
     const buttons = el('div', 'np-buttons');
     const specs = [
-      ['allow', 'باز کن', 'once'],
-      ['always', 'همیشه اجازه بده', 'always'],
-      ['block', 'مسدود کن', 'block']
+      ['allow', 'اینجا برو', 'once'],
+      ['always', 'همیشه' + (info.host ? '' : ' اجازه'), 'always'],
+      ['block', 'نه، ممنون', 'block']
     ];
     specs.forEach(function (spec) {
       const b = el('button', 'np-btn ' + spec[0]);
@@ -271,12 +310,12 @@
       b.addEventListener('click', function () { resolveApproval(id, spec[2], info); });
       buttons.appendChild(b);
     });
+    card.appendChild(buttons);
 
     const timer = el('div', 'np-timer');
-    card.appendChild(brand); card.appendChild(title); card.appendChild(urlBox);
-    card.appendChild(meta); card.appendChild(buttons); card.appendChild(timer);
+    card.appendChild(timer);
 
-    const seconds = Math.max(4, Number(cfg.countdownSeconds) || 12);
+    const seconds = Math.max(4, Number(cfg.countdownSeconds) || 14);
     const startedAt = performance.now();
     timer.style.transform = 'scaleX(1)';
     function tick() {
@@ -303,18 +342,22 @@
 
     if (decision === 'once' || decision === 'always') {
       if (decision === 'always') addAllow(C.hostOf(info.url, location.href) || info.url);
-      openUrl(info.url, info.newTab === true);
+      openApproved(info.url, info.newTab === true, info.chain);
     } else {
       report('blocked-redirect', info.url, info.host);
       if (timedOut) toast('مهلت تمام شد · مسدود شد', info.url);
     }
   }
 
-  function openUrl(url, newTab) {
+  /**
+   * Navigate to a user-approved URL. Sends the full allowed chain to the service
+   * worker so the tab-level guard passes every hop, then navigates. This is the
+   * fix for "I approve it and it blocks me again".
+   */
+  function openApproved(url, newTab, chain) {
     if (!url) return;
-    // Ask the worker to mark this navigation as user-approved so the navigation
-    // guard does not bounce it back, then navigate.
-    toWorker({ type: 'approve-nav', url: String(url) }, function () {
+    const hops = Array.isArray(chain) && chain.length ? chain.slice() : [C.hostOf(url, location.href)];
+    toWorker({ type: 'approve-nav', url: String(url), chain: hops }, function () {
       try {
         if (newTab) toWorker({ type: 'open-url', url: String(url), newTab: true });
         else location.assign(String(url));
@@ -327,6 +370,7 @@
   function addAllow(domain) {
     const d = C.normalizeHost(domain);
     if (!d) return;
+    sessionAllowed.add(d);
     const list = Array.isArray(cfg.allowlist) ? cfg.allowlist.slice() : [];
     if (list.indexOf(d) === -1) list.push(d);
     cfg.allowlist = list;
@@ -366,8 +410,6 @@
 
   function looksLikeAdOverlay(node) {
     try {
-      // Never touch a real dialog / modal container — that is where legitimate
-      // flows such as GitHub's profile editor live.
       if (node.closest && node.closest('dialog[open], [role="dialog"], [aria-modal="true"]')) return false;
 
       const r = node.getBoundingClientRect();
@@ -388,8 +430,6 @@
         node.getAttribute('onmouseup'))) || '';
       if (/location|window\.open|\.href|assign|replace|redirect/i.test(inline)) return true;
 
-      // A dead-transparent full-screen layer with no tint is the classic
-      // clickjacking skin over an ad — a real modal backdrop is tinted.
       if (overlayTintAlpha(cs) < 0.12) return true;
 
       return false;
@@ -434,42 +474,49 @@
       return;
     }
 
-    let target = trimmed;
-    let wasWrapper = false;
-    if (cfg.unwrapRedirectParams !== false) {
-      const decoded = C.decodeRedirect(trimmed, location.href);
-      if (decoded && decoded !== trimmed) { target = decoded; wasWrapper = true; }
-    }
+    if (cfg.guardExternalClicks === false) return;
+    // Only prompt for genuine user gestures.
+    if (!event.isTrusted) return;
 
-    const d = C.classifyTarget(target, cfg, location.href);
+    const d = C.classifyClick(trimmed, cfg, location.href);
 
     if (d.action === 'allow') {
-      if (target !== trimmed) { try { anchor.setAttribute('href', target); } catch (e) {} }
+      // Rewrite a wrapper link to its real destination so the hop is direct.
+      if (d.unwrapped && d.url && d.url !== trimmed) {
+        try { anchor.setAttribute('href', d.url); } catch (e) {}
+      }
       return;
     }
 
+    event.preventDefault();
+    event.stopImmediatePropagation();
+
     if (d.action === 'block') {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      report('blocked-link', d.url || target, d.host);
-      toast(d.reason === 'known-ad' ? 'لینک تبلیغاتی مسدود شد' : 'لینک غیرمجاز مسدود شد', d.url || target, { openUrl: d.url || target });
+      report('blocked-link', d.url || d.final || trimmed, d.host);
+      toast(d.reason === 'known-ad' || d.reason === 'known-gateway' ? 'لینک تبلیغاتی/واسطه مسدود شد' : 'لینک غیرمجاز مسدود شد', d.url || trimmed, { openUrl: d.url || trimmed, allowDomain: d.host });
+      // Still offer a one-tap way through, but as an explicit prompt.
+      requestApproval({
+        url: d.url || d.final || trimmed,
+        kind: d.unwrapped ? 'redirect-param' : 'external-click',
+        reason: d.reason,
+        via: 'click',
+        host: d.host,
+        chain: d.chain,
+        viaAd: d.viaAd,
+        newTab: event.button === 1 || event.ctrlKey || event.metaKey
+      });
       return;
     }
 
     // action === 'ask'
-    if (cfg.guardExternalClicks === false) return;
-    // Only prompt for genuine user gestures; programmatic cross-origin clicks
-    // are uncommon and usually legitimate plumbing.
-    if (!event.isTrusted) return;
-
-    event.preventDefault();
-    event.stopImmediatePropagation();
     requestApproval({
-      url: d.url || target,
-      kind: wasWrapper ? 'redirect-param' : 'external-click',
-      reason: wasWrapper ? 'redirect' : d.reason,
+      url: d.url || trimmed,
+      kind: d.unwrapped ? 'redirect-param' : 'external-click',
+      reason: d.reason,
       via: 'click',
       host: d.host,
+      chain: d.chain,
+      viaAd: d.viaAd,
       newTab: event.button === 1 || event.ctrlKey || event.metaKey
     });
   }
@@ -514,21 +561,17 @@
    * Cosmetic cleanup
    * ------------------------------------------------------------------ */
   const AD_SELECTOR = [
-    // Network iframes
     'iframe[src*="doubleclick"]', 'iframe[src*="googlesyndication"]',
     'iframe[src*="adservice.google"]', 'iframe[src*="adnxs.com"]',
     'iframe[src*="adsystem"]', 'iframe[src*="amazon-adsystem"]',
     'iframe[src$="/pagead/"]', 'iframe[id^="google_ads_iframe"]',
     'iframe[id^="aswift"]', 'iframe[name^="aswift"]',
-    // Google AdSense / GPT slots
     'ins.adsbygoogle', '[class*="adsbygoogle"]', '[id*="adsbygoogle"]',
     '[id^="div-gpt-ad"]', '[data-ad-slot]', '[data-ad-client]',
-    // Generic clearly-ad containers (ad-specific, never "modal"/"container")
     '[class*="ad-slot"]', '[id*="ad-slot"]', '[class*="ad-unit"]',
     '[class*="ad-placement"]', '[data-ad-position]',
     '[class*="advertisement"]', '[id*="advertisement"]',
     '[class*="sponsored-content"]', '[id*="sponsored-content"]',
-    // Native ad widgets
     '[id^="taboola"]', '[class*="taboola"]', '[id*="outbrain"]',
     '[class*="outbrain"]', '[id^="mgid"]', '[class*="mgid"]',
     '[id*="revcontent"]', '[class*="revcontent"]', '[id*="dtscout"]'
@@ -603,12 +646,14 @@
 
     const detail = data.detail || {};
     switch (data.type) {
-      case 'blocked-redirect':
-        if (detail.requestId) { /* legacy path, unused in v2 */ }
+      case 'click-intent':
+        // Forward the user's last click target to the worker so the tab-level
+        // guard knows whether a committed navigation was intended.
+        if (IS_TOP) toWorker({ type: 'click-intent', host: detail.host || '', url: detail.url || '' });
         break;
       case 'blocked-popup':
         report('blocked-popup', detail.url, C.hostOf(detail.url, location.href));
-        toast(detail.ad ? 'پاپ‌آپ تبلیغاتی مسدود شد' : 'پاپ‌آپ مسدود شد', detail.url, { openUrl: detail.url });
+        toast(detail.ad ? 'پاپ‌آپ تبلیغاتی مسدود شد' : 'پاپ‌آپ مسدود شد', detail.url, { openUrl: detail.url, allowDomain: C.hostOf(detail.url, location.href) });
         break;
       case 'blocked-meta-refresh': {
         const url = detail.url || '';
@@ -646,6 +691,19 @@
       toast('ریدایرکت تبلیغاتی مسدود شد', message.url || '', { openUrl: message.url || '' });
       return undefined;
     }
+    if (message.type === 'ask-navigation') {
+      // The tab-level guard stopped a navigation and wants the user to decide.
+      requestApproval({
+        url: message.url || '',
+        kind: message.kind === 'meta' ? 'meta-refresh' : 'hijack',
+        reason: message.reason || 'auto-redirect',
+        via: 'navigation',
+        host: message.host || '',
+        newTab: false
+      });
+      sendResponse({ ok: true });
+      return undefined;
+    }
     if (message.type === 'self-test') {
       sendToMain('self-test', {});
       sendResponse({ ok: true, armed: !!nonce, top: IS_TOP });
@@ -675,6 +733,25 @@
       applySettings(DEFAULTS);
       prepared = true;
     }
+    // Tell the worker this page is live so it can hand us any redirect it parked
+    // while the tab was navigating (the "ask after bounce" handshake).
+    setTimeout(function () {
+      try {
+        chrome.runtime.sendMessage({ type: 'page-ready' }, function (response) {
+          if (chrome.runtime.lastError || !response) return;
+          if (response.settings) applySettings(response.settings);
+          if (response.ask && IS_TOP) {
+            requestApproval({
+              url: response.ask.url || '',
+              kind: 'navigation-guard',
+              reason: response.ask.reason || 'auto-redirect',
+              via: 'navigation',
+              host: response.ask.host || ''
+            });
+          }
+        });
+      } catch (e) { /* ignore */ }
+    }, 120);
   }
 
   boot();

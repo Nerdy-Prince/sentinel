@@ -1,8 +1,49 @@
 # Changelog
 
-All notable changes to **Nerdy Prince · Comic Guard** are documented here.
+All notable changes to **Nerdy Prince · Sentinel** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to [Semantic Versioning](https://semver.org/).
+
+## [4.0.0] — 2026-12-07
+
+**The precision rebuild.** v3 was conservative: it caught the *automatic* redirects a
+site makes on load, but it left the *real* hijacks — a button that ships you to an
+advertiser, an ad pop-up on a click, a gateway chain — completely alone. And once you
+approved a redirect it re-blocked the next hop, so “allow” never worked.
+
+### Fixed (the two reported bugs)
+- **“I allow it and it still blocks me.”** Approvals are now stored as a **chain** of
+  allowed hosts with a 12-second window (`approve-nav` carries the whole chain). A site
+  that replays `start → gateway → final` is approved once and then goes through. Verified
+  end-to-end.
+- **“It only blocks the redirects every site uses to reach the real site, not the button
+  and ad redirects.”** Clicks are now judged by their **full resolved chain**
+  (`effectiveDestination` / `classifyClick`), so an `?url=` gateway that ends on an ad host
+  is caught before it navigates; and the MAIN-world guard records the **click’s intended
+  host**, which the tab-level guard uses to tell an intended hop from a hijack.
+
+### Added
+- **Smart navigation mode** (new default): stop ad hosts **and** cross-site hops you did
+  not intend (no-gesture redirects, and clicks that land elsewhere).
+- **Click-intent tracking** across worlds (`injected.js` → `content.js` → `service_worker.js`)
+  so a button/ad hijack right after a click is caught.
+- **In-page “ask” for script/server redirects**: the guard bounces the tab back to the
+  page it came from and raises the approval panel there (with the interstitial as the
+  fallback when there is no previous page).
+- **Chain display** in the approval card and interstitial (`.np-chain`), so you can see
+  `adf.ly → x.doubleclick.net` before deciding.
+- New stats: **click-hijacks** and **ad** blocks; a compact 4×2 stat grid.
+- New unit tests for `classifyClick`, chain resolution and the smart-mode gestures.
+- New end-to-end checks for the two v3 bugs, the multi-hop gateway and the button hijack.
+
+### Changed
+- **Full visual redesign.** New “Sentinel” identity (mint/blue/violet on a near-black
+  grid), a redesigned popup with a mode picker, and a redesigned interstitial.
+- Renamed from **Comic Guard — Anti-Redirect Shield** to **Sentinel — Anti-Redirect & Ad
+  Shield** (the old name was a poor fit; this is a general-purpose shield).
+- The shared decision core moved from `self.ComicGuardCore` to `self.SentinelCore`.
+- **Rewritten for clarity**: `guard-core.js`, `injected.js`, `content.js`,
+  `service_worker.js`, `popup.*`, `blocked.*`.
 
 ## [3.0.0] — 2026-12-06
 

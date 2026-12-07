@@ -3,61 +3,66 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Comic Guard — ریدایرکت مسدود شد</title>
+  <title>Sentinel — ریدایرکت مسدود شد</title>
   <style>
-    :root { --gold:#ffd98a; --violet:#a67bff; --blue:#5b8cff; --danger:#ff5c7a; }
+    :root { --mint:#56e1c0; --violet:#a67bff; --blue:#5b8cff; --danger:#ff5c7a; --ink:#070a12; }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
     body {
       display: grid; place-items: center; min-height: 100vh; padding: 24px;
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; direction: rtl; color: #eef2fb;
       background:
-        radial-gradient(60% 60% at 90% 0%, rgba(255,92,122,.20), transparent 60%),
-        radial-gradient(70% 70% at 0% 0%, rgba(166,123,255,.20), transparent 55%),
-        radial-gradient(80% 80% at 50% 120%, rgba(91,140,255,.18), transparent 60%),
-        #0b0f17;
+        radial-gradient(60% 60% at 88% 0%, rgba(255,92,122,.18), transparent 60%),
+        radial-gradient(70% 70% at 0% 0%, rgba(166,123,255,.18), transparent 55%),
+        radial-gradient(80% 80% at 50% 120%, rgba(86,225,192,.16), transparent 60%),
+        #080b12;
     }
+    .grid-bg { position: fixed; inset: 0; pointer-events: none; opacity: .5;
+      background-image: linear-gradient(rgba(120,150,225,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(120,150,225,.05) 1px, transparent 1px);
+      background-size: 44px 44px; }
     .card {
-      width: min(560px, 100%); position: relative; overflow: hidden;
-      background: linear-gradient(160deg, rgba(23,29,42,.98), rgba(11,15,23,.98));
-      border: 1px solid rgba(126,155,226,.34); border-radius: 20px;
-      padding: 26px 26px 22px; box-shadow: 0 30px 80px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.05);
+      width: min(580px, 100%); position: relative; overflow: hidden; z-index: 1;
+      background: linear-gradient(160deg, rgba(19,25,38,.98), rgba(8,11,18,.98));
+      border: 1px solid rgba(120,150,225,.32); border-radius: 22px;
+      padding: 28px 28px 24px; box-shadow: 0 34px 90px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.05);
       animation: pop .3s cubic-bezier(.2,.9,.3,1.2) both;
     }
-    @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.97); } to { opacity: 1; transform: none; } }
-    .card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, var(--danger), var(--violet) 50%, var(--blue)); }
-    .brand { display: flex; align-items: center; gap: 9px; color: var(--gold); font-size: 12px; letter-spacing: .4px; }
-    .mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--violet), var(--blue)); color: #fff; font-weight: 800; font-size: 14px; box-shadow: 0 4px 16px rgba(91,140,255,.5); }
-    .sep { color: #5c6780; }
-    h1 { margin: 16px 0 6px; font-size: 22px; }
+    @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+    .card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, var(--danger), var(--violet) 48%, var(--mint)); }
+    .brand { display: flex; align-items: center; gap: 9px; color: var(--mint); font-size: 12px; letter-spacing: .4px; }
+    .mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); font-weight: 800; font-size: 14px; box-shadow: 0 4px 16px rgba(86,225,192,.5); }
+    .sep { color: #586278; }
+    .badge { margin-inline-start: auto; font-size: 10px; color: #9fb0cf; border: 1px solid #33415f; border-radius: 999px; padding: 2px 10px; }
+    h1 { margin: 18px 0 6px; font-size: 22px; letter-spacing: -.2px; }
     h1 .icon { color: var(--danger); }
-    p.lead { margin: 0 0 16px; color: #aab6d0; font-size: 13px; line-height: 1.7; }
-    .field { margin-bottom: 10px; }
-    .field .label { font-size: 10.5px; color: #8f9cb5; margin-bottom: 4px; }
-    .box { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #bcd0ff; background: #0a0e17; border: 1px solid #26304a; border-radius: 10px; padding: 9px 11px; word-break: break-all; }
-    .row { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
-    button { flex: 1; min-width: 140px; border-radius: 11px; padding: 12px 10px; font: 600 13px system-ui; cursor: pointer; border: 1px solid transparent; color: #fff; transition: transform .12s ease, filter .12s ease; }
+    p.lead { margin: 0 0 18px; color: #aab6d0; font-size: 13px; line-height: 1.8; }
+    .field { margin-bottom: 11px; }
+    .field .label { font-size: 10.5px; color: #8f9cb5; margin-bottom: 5px; letter-spacing: .3px; }
+    .box { font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace; color: #bcd0ff; background: var(--ink); border: 1px solid #232d45; border-radius: 11px; padding: 10px 12px; word-break: break-all; }
+    .row { display: flex; gap: 9px; margin-top: 20px; flex-wrap: wrap; }
+    button { flex: 1; min-width: 150px; border-radius: 12px; padding: 13px 10px; font: 600 13px system-ui; cursor: pointer; border: 1px solid transparent; color: #fff; transition: transform .12s ease, filter .12s ease; }
     button:hover { transform: translateY(-1px); filter: brightness(1.12); }
     button:active { transform: none; }
-    .open { background: linear-gradient(135deg, var(--violet), var(--blue)); box-shadow: 0 8px 22px rgba(91,140,255,.35); }
-    .always { background: #1d2942; color: #cfe0ff; border-color: #3a5282; }
+    .open { background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); box-shadow: 0 8px 24px rgba(86,225,192,.32); }
+    .always { background: #17263f; color: #cfe0ff; border-color: #3a5282; }
     .back { background: #2a1b25; color: #ffb3c1; border-color: #5a2c3c; }
-    .reason { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #ffb3c1; background: #2a1b25; border: 1px solid #5a2c3c; border-radius: 999px; padding: 3px 12px; margin-top: 10px; }
-    .foot { margin-top: 18px; font-size: 10.5px; color: #6f7b96; text-align: center; }
-    .foot strong { color: #c9b6ff; }
+    .reason { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #ffb3c1; background: #2a1b25; border: 1px solid #5a2c3c; border-radius: 999px; padding: 4px 13px; margin-top: 12px; }
+    .foot { margin-top: 20px; font-size: 10.5px; color: #6f7b96; text-align: center; line-height: 1.9; }
     .foot a { color: #b9a6ff; text-decoration: none; }
     .foot a:hover { color: #fff; text-decoration: underline; }
-    .host { color: #ffd98a; }
+    .host { color: var(--mint); font-family: ui-monospace, monospace; }
+    .hint-key { color: #8695b3; font-size: 10.5px; }
   </style>
 </head>
 <body>
+  <div class="grid-bg"></div>
   <div class="card">
-    <div class="brand"><span class="mark">NP</span><span>Nerdy Prince</span><span class="sep">//</span><span>Comic Guard</span></div>
+    <div class="brand"><span class="mark">S</span><span>Nerdy Prince</span><span class="sep">//</span><span>Sentinel</span><span class="badge">v4</span></div>
     <h1><span class="icon">⛔</span> ریدایرکت مسدود شد</h1>
-    <p class="lead">سایت تلاش کرد تو را بدون اجازه به یک مقصد <span id="kindText">دیگر</span> بفرستد. تصمیم با توست.</p>
+    <p class="lead">سایت تلاش کرد شما را بدون اجازه به یک مقصد <span id="kindText">دیگر</span> بفرستد. تصمیم با شماست.</p>
 
     <div class="field">
-      <div class="label">مقصد مسدود‌شده</div>
+      <div class="label">مقصد مسدودشده</div>
       <div class="box" id="toBox">—</div>
     </div>
     <div class="field">
@@ -67,12 +72,13 @@
     <div class="reason" id="reasonPill" hidden></div>
 
     <div class="row">
-      <button class="open" id="openBtn" type="button">باز کن (یک‌بار)</button>
+      <button class="open" id="openBtn" type="button">اینجا برو (یک‌بار)</button>
       <button class="always" id="alwaysBtn" type="button">همیشه اجازه بده</button>
-      <button class="back" id="backBtn" type="button">بازگشت به صفحهٔ قبل</button>
+      <button class="back" id="backBtn" type="button">بازگشت</button>
     </div>
+    <div class="hint-key" style="margin-top:10px;text-align:center">Enter = برو · Esc = بازگشت</div>
 
-    <div class="foot"><span class="host" id="hostText"></span> · Crafted with 👑 by <a href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener">Nerdy Prince</a> · <a href="https://github.com/Nerdy-Prince/anti-redirect-shield" target="_blank" rel="noopener">GitHub</a> · <a href="https://x.com/Nerdy_Prince1" target="_blank" rel="noopener">𝕏 @Nerdy_Prince1</a></div>
+    <div class="foot"><span class="host" id="hostText"></span> · Crafted with 👑 by <a href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener">Nerdy Prince</a> · <a href="https://github.com/Nerdy-Prince/sentinel" target="_blank" rel="noopener">GitHub</a> · <a href="https://x.com/Nerdy_Prince1" target="_blank" rel="noopener">𝕏 @Nerdy_Prince1</a></div>
   </div>
 
   <script src="blocked.js"></script>

@@ -1,11 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "Comic Guard — Anti-Redirect Shield",
-  "short_name": "Comic Guard",
-  "version": "3.0.0",
-  "description": "Precise anti-redirect, anti-popup and ad shield by Nerdy Prince. Stops click-hijacking, forced redirects and ad pop-ups, unwraps ad gateways, and blocks ad/tracker networks — while leaving legitimate pop-ups, logins and same-site flows alone.",
+  "name": "Sentinel — Anti-Redirect & Ad Shield",
+  "short_name": "Sentinel",
+  "version": "4.0.0",
+  "description": "Precise anti-redirect, anti-popup and ad shield by Nerdy Prince. Stops click-hijacks, forced redirects, ad gateways and pop-ups — while leaving genuine links, logins and same-site flows untouched.",
   "author": "Nerdy Prince (https://github.com/Nerdy-Prince)",
-  "homepage_url": "https://github.com/Nerdy-Prince/anti-redirect-shield",
+  "homepage_url": "https://github.com/Nerdy-Prince/sentinel",
   "minimum_chrome_version": "111",
   "permissions": [
     "declarativeNetRequest",
@@ -21,7 +21,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Comic Guard — Anti-Redirect Shield",
+    "default_title": "Sentinel — Anti-Redirect & Ad Shield",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

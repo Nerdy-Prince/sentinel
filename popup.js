@@ -1,24 +1,26 @@
 /**
- * Comic Guard — popup.js   (v2)
+ * Sentinel — popup.js   (v4)
  */
 'use strict';
 
 const TOGGLE_IDS = [
   'enabled', 'askBeforeRedirect', 'guardExternalClicks', 'blockPopups',
   'guardMetaRefresh', 'guardForms', 'guardOverlays', 'unwrapRedirectParams',
-  'cosmetics', 'guardNavigation', 'allowWhitelistedPopups'
+  'cosmetics', 'allowWhitelistedPopups'
 ];
 
 const KIND_LABELS = {
   'ad-redirect': 'تبلیغ',
-  'redirect': 'ریدایکت',
+  'redirect': 'ریدایرکت',
+  'hijack': 'کلیک‌ربایی',
   'popup': 'پاپ‌آپ',
   'link': 'لینک',
   'meta-refresh': 'متا',
   'meta': 'متا',
   'form': 'فرم',
   'overlay': 'اورلی',
-  'external': 'خارجی'
+  'external': 'خارجی',
+  'ad': 'تبلیغ'
 };
 
 const $ = function (id) { return document.getElementById(id); };
@@ -44,16 +46,23 @@ function parseList(text) {
 function collectSettings() {
   const settings = {};
   TOGGLE_IDS.forEach(function (id) { const el = $(id); if (el) settings[id] = el.checked; });
-  settings.navGuardMode = $('navGuardMode').value;
+  settings.navGuardMode = state.settings.navGuardMode || 'smart';
   settings.allowlist = parseList($('allowlist').value);
   settings.customBlocklist = parseList($('blocklist').value);
   return settings;
 }
 
+function renderModes() {
+  const current = state.settings.navGuardMode || 'smart';
+  const buttons = document.querySelectorAll('#modeGrid .mode');
+  for (let i = 0; i < buttons.length; i++) {
+    buttons[i].classList.toggle('active', buttons[i].getAttribute('data-mode') === current);
+  }
+}
+
 function render() {
   const s = state.settings || {};
   TOGGLE_IDS.forEach(function (id) { const el = $(id); if (el) el.checked = Boolean(s[id]); });
-  $('navGuardMode').value = s.navGuardMode || 'ad';
   $('allowlist').value = Array.isArray(s.allowlist) ? s.allowlist.join('\n') : '';
   $('blocklist').value = Array.isArray(s.customBlocklist) ? s.customBlocklist.join('\n') : '';
 
@@ -62,6 +71,7 @@ function render() {
   pill.classList.toggle('off', !on);
   pill.querySelector('b').textContent = on ? 'فعال' : 'متوقف';
 
+  renderModes();
   renderAllowChips(s.allowlist || []);
   renderStats(state.stats || {});
   renderLog(state.blockedLog || []);
@@ -90,8 +100,9 @@ function renderAllowChips(list) {
 
 function renderStats(stats) {
   const pairs = [
-    ['statRedirects', 'redirects'], ['statPopups', 'popups'], ['statLinks', 'links'],
-    ['statMeta', 'meta'], ['statForms', 'forms'], ['statOverlays', 'overlays']
+    ['statRedirects', 'redirects'], ['statHijacks', 'hijacks'], ['statPopups', 'popups'],
+    ['statLinks', 'links'], ['statMeta', 'meta'], ['statForms', 'forms'],
+    ['statOverlays', 'overlays'], ['statAds', 'ads']
   ];
   pairs.forEach(function (p) {
     const el = $(p[0]);
@@ -174,7 +185,13 @@ TOGGLE_IDS.forEach(function (id) {
   if (el) el.addEventListener('change', save);
 });
 
-$('navGuardMode').addEventListener('change', save);
+document.querySelectorAll('#modeGrid .mode').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    state.settings.navGuardMode = btn.getAttribute('data-mode');
+    renderModes();
+    save();
+  });
+});
 
 ['allowlist', 'blocklist'].forEach(function (id) {
   $(id).addEventListener('change', save);
@@ -224,12 +241,12 @@ $('testBtn').addEventListener('click', function () {
 $('exportBtn').addEventListener('click', function () {
   chrome.runtime.sendMessage({ type: 'get-state' }, function (response) {
     if (!response) return;
-    const payload = { app: 'Comic Guard', version: 2, settings: response.settings };
+    const payload = { app: 'Sentinel', version: 4, settings: response.settings };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'comic-guard-settings.json';
+    a.download = 'sentinel-settings.json';
     a.click();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   });

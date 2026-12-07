@@ -1,5 +1,5 @@
 /**
- * Comic Guard — guard-core unit tests   (v3)
+ * Sentinel — guard-core unit tests   (v4)
  * Run: node tests/guard.test.js
  */
 'use strict';
@@ -20,10 +20,10 @@ let passed = 0;
 function test(name, fn) {
   fn();
   passed++;
-  console.log('  ✓ ' + name);
+  console.log('  \u2713 ' + name);
 }
 
-console.log('Comic Guard · guard-core tests\n');
+console.log('Sentinel · guard-core tests\n');
 
 test('normalizeHost strips scheme, path, port and www', function () {
   assert.equal(C.normalizeHost('https://WWW.Example.com:8443/path?q=1'), 'example.com');
@@ -49,6 +49,8 @@ test('sameSite groups sub-domains but not platform tenants', function () {
   assert.equal(C.sameSite('example.com', 'example.net'), false);
   assert.equal(C.sameSite('alice.github.io', 'bob.github.io'), false);
 });
+
+/* ------------------------- classifyTarget ------------------------- */
 
 test('classifyTarget allows same-origin and same-site navigations', function () {
   assert.equal(C.classifyTarget('/chapter/13', strict, BASE).action, 'allow');
@@ -99,6 +101,43 @@ test('classifyTarget allows everything when the master switch is off', function 
   assert.equal(C.classifyTarget('https://track.doubleclick.net/x', { enabled: false }, BASE).action, 'allow');
 });
 
+/* ------------------------- classifyClick (v4) ------------------------- */
+
+test('classifyClick resolves a multi-hop gateway chain to its final ad host', function () {
+  const wrapped = 'https://go.example.com/out?url=' + encodeURIComponent(
+    'https://sub.adf.ly/abc?' + 'url=' + encodeURIComponent('https://ads.doubleclick.net/track'));
+  const d = C.classifyClick(wrapped, strict, BASE);
+  assert.equal(d.action, 'block');
+  assert.ok(d.chain.length >= 2, 'chain should record the hops: ' + JSON.stringify(d.chain));
+});
+
+test('classifyClick blocks a harmless-looking gateway that ends on an ad host', function () {
+  const wrapped = 'https://tracking.example.net/redirect?u=' + encodeURIComponent('https://x.popads.net/pop');
+  const d = C.classifyClick(wrapped, strict, BASE);
+  assert.equal(d.action, 'block');
+  assert.equal(d.reason, 'known-ad');
+});
+
+test('classifyClick unwraps a safe wrapper to a real link and allows it', function () {
+  const wrapped = 'https://adf.ly/1?' + 'url=' + encodeURIComponent('https://comic.example.com/next');
+  const d = C.classifyClick(wrapped, strict, BASE);
+  assert.equal(d.action, 'allow');
+  assert.equal(d.unwrapped, true);
+  assert.equal(d.url, 'https://comic.example.com/next');
+});
+
+test('classifyClick asks (never silently blocks) a genuine external link', function () {
+  const d = C.classifyClick('https://friend.example.net/article', strict, BASE);
+  assert.equal(d.action, 'ask');
+});
+
+test('classifyClick never rewrites an OAuth redirect_uri', function () {
+  const oauth = 'https://accounts.google.com/o/oauth2/auth?redirect_uri=' + encodeURIComponent('https://app.example.com/callback');
+  const d = C.classifyClick(oauth, strict, BASE);
+  assert.equal(d.unwrapped, false);
+  assert.equal(d.action, 'ask');
+});
+
 /* ------------------------- pop-ups ------------------------- */
 
 const GH = 'https://github.com/settings/profile';
@@ -141,13 +180,56 @@ test('classifyPopup allows auth providers and blanks on a gesture', function () 
 
 /* ------------------------- navigation guard ------------------------- */
 
+test('classifyNavigation: an explicit approval always wins, even for an ad host', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://x.doubleclick.net/a', approved: true }, cfg);
+  assert.equal(d.action, 'allow');
+  assert.equal(d.reason, 'approved');
+});
+
 test('classifyNavigation in "ad" mode only blocks ad hosts', function () {
   const cfg = Object.assign({}, strict, { navGuardMode: 'ad', guardNavigation: true });
   assert.equal(C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', transitionType: 'link' }, cfg).action, 'allow');
   assert.equal(C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://x.doubleclick.net/a' }, cfg).action, 'block');
 });
 
-test('classifyNavigation in strict mode blocks a silent cross-site hop', function () {
+test('classifyNavigation in smart mode asks for a silent cross-site hop', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', transitionType: 'link' }, cfg);
+  assert.equal(d.action, 'ask');
+  assert.equal(d.reason, 'auto-redirect');
+});
+
+test('classifyNavigation smart mode asks when a click lands somewhere else', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({
+    fromUrl: 'https://a.com/x', toUrl: 'https://advertiser.net/lp',
+    transitionType: 'link', gestureAgeMs: 300, gestureHost: 'friend.example.net'
+  }, cfg);
+  assert.equal(d.action, 'ask');
+  assert.equal(d.reason, 'click-diverged');
+});
+
+test('classifyNavigation smart mode allows a click that lands where it pointed', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({
+    fromUrl: 'https://a.com/x', toUrl: 'https://friend.example.net/article',
+    transitionType: 'link', gestureAgeMs: 300, gestureHost: 'friend.example.net'
+  }, cfg);
+  assert.equal(d.action, 'allow');
+  assert.equal(d.reason, 'click-matched');
+});
+
+test('classifyNavigation smart mode asks for a scripted cross-site hop right after a click', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({
+    fromUrl: 'https://a.com/x', toUrl: 'https://pop.example.net/lp',
+    transitionType: 'link', gestureAgeMs: 200, gestureHost: ''
+  }, cfg);
+  assert.equal(d.action, 'ask');
+});
+
+test('classifyNavigation strict mode blocks a silent cross-site hop', function () {
   const cfg = Object.assign({}, strict, { navGuardMode: 'all', guardNavigation: true });
   const d = C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', transitionType: 'link' }, cfg);
   assert.equal(d.action, 'block');
@@ -160,7 +242,6 @@ test('classifyNavigation strict mode spares trusted navigation', function () {
   assert.equal(C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', transitionQualifiers: ['forward_back'] }, cfg).action, 'allow');
   assert.equal(C.classifyNavigation({ fromUrl: 'https://a.example.com/x', toUrl: 'https://b.example.com/y' }, cfg).action, 'allow');
   assert.equal(C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', approved: true }, cfg).action, 'allow');
-  assert.equal(C.classifyNavigation({ fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', gestureAgeMs: 120 }, cfg).action, 'allow');
   assert.equal(C.classifyNavigation({ fromUrl: '', toUrl: 'https://b.com/y' }, cfg).action, 'allow');
 });
 
@@ -191,6 +272,14 @@ test('decodeRedirect unwraps a known redirect path on an unknown host', function
   assert.equal(C.decodeRedirect(url, BASE), 'https://target.example.org/x');
 });
 
+test('effectiveDestination reports the full host chain', function () {
+  const wrapped = 'https://adf.ly/1?url=' + encodeURIComponent('https://landing.example.net/out?url=' + encodeURIComponent('https://final.example.org/x'));
+  const dest = C.effectiveDestination(wrapped, BASE);
+  assert.equal(dest.unwrapped, true);
+  assert.equal(dest.finalHost, 'final.example.org');
+  assert.ok(dest.hosts.length >= 2);
+});
+
 test('sanitizeHref rewrites safe wrappers and rejects unsafe ones', function () {
   const safe = 'https://adf.ly/?url=' + encodeURIComponent('https://comic.example.com/next');
   assert.equal(C.sanitizeHref(safe, strict, BASE), 'https://comic.example.com/next');
@@ -204,4 +293,4 @@ test('needsPrompt is true only for the ask action', function () {
   assert.equal(C.needsPrompt('https://x.doubleclick.net/y', strict, BASE), false);
 });
 
-console.log('\n' + passed + '/' + passed + ' tests passed · Nerdy Prince 👑');
+console.log('\n' + passed + '/' + passed + ' tests passed · Nerdy Prince \uD83D\uDC51');

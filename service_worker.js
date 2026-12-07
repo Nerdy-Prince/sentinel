@@ -1,13 +1,26 @@
 /**
- * Comic Guard — service_worker.js   (v2)
- * Nerdy Prince · settings, statistics, declarativeNetRequest and the
- * top-level navigation guard (recover from script- or server-initiated
- * redirects that cannot be stopped inside the page).
+ * Sentinel — service_worker.js   (v4)
+ * Nerdy Prince · settings, statistics, declarativeNetRequest and the tab-level
+ * navigation guard.
+ *
+ * Two v4 fixes live here:
+ *
+ *  • Approvals are by **chain / host set with a time window**, not by exact URL.
+ *    A site that replays `start → tracking → final` is approved *once* and stops
+ *    being blocked — the v3 loop ("I allow it and it blocks me again") is gone.
+ *  • The guard reacts to what the user intended. It knows the host a click was
+ *    headed to (forwarded from the page) and the transition type, so a button
+ *    that ships the tab somewhere else right after a click is caught, while a
+ *    legitimate same-site hop or a robot-check redirect is left alone.
  */
 'use strict';
 
-// Shared decision core (exposes self.ComicGuardCore).
 importScripts('guard-core.js');
+
+const DEFAULT_STATS = {
+  redirects: 0, popups: 0, links: 0, meta: 0, forms: 0,
+  overlays: 0, prompts: 0, ads: 0, hijacks: 0
+};
 
 const DEFAULTS = {
   enabled: true,
@@ -21,21 +34,16 @@ const DEFAULTS = {
   guardOverlays: true,
   cosmetics: true,
   guardNavigation: true,
-  navGuardMode: 'ad',            // 'ad' (recommended) | 'all' (strict) | 'off'
+  navGuardMode: 'smart',        // 'smart' (recommended) | 'ad' | 'all' | 'off'
   allowSameOrigin: true,
   allowSameSite: true,
   allowlist: [],
   customBlocklist: [],
-  countdownSeconds: 12,
-  schemaVersion: 3
+  countdownSeconds: 14,
+  schemaVersion: 4
 };
 
-// v3: the tab-level guard became precise. Users upgrading from v2 carry
-// `navGuardMode: "all"`, which used to block every cross-site hop (including
-// robot-check and OAuth redirects). Move them to the safe default once.
-const SCHEMA_VERSION = 3;
-
-const DEFAULT_STATS = { redirects: 0, popups: 0, links: 0, meta: 0, forms: 0, overlays: 0, prompts: 0 };
+const SCHEMA_VERSION = 4;
 
 const RESOURCE_TYPES = [
   'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object',
@@ -43,21 +51,28 @@ const RESOURCE_TYPES = [
 ];
 
 const STATIC_RULESET = 'ad_resources';
-const MAX_LOG = 80;
+const MAX_LOG = 100;
+const APPROVAL_TTL = 12000;   // how long an approval stays valid
+const GESTURE_TTL = 5000;     // how long a click counts as "recent"
 
 let settings = Object.assign({}, DEFAULTS);
 let stats = Object.assign({}, DEFAULT_STATS);
 let blockedLog = [];
 let flushTimer = null;
 
-/* Navigation-guard state (in-memory; resets when the worker sleeps). */
-const tabState = new Map();     // tabId -> { lastGood, revertCount, revertAt }
-const approvals = new Map();    // tabId -> { url, until }
+/* tabId -> { lastGood, chain:[], blockCount, blockAt } */
+const tabState = new Map();
+/* tabId -> { urls:Set<string>, hosts:Set<string>, until:number } */
+const approvals = new Map();
+/* tabId -> { host:string, at:number, url:string } */
+const gesture = new Map();
+/* tabId -> pending ask payload for the next page-ready */
+const pendingAsk = new Map();
 
 /* -------------------------------------------------------------------- *
  * Helpers
  * -------------------------------------------------------------------- */
-function C() { return self.ComicGuardCore; }
+function C() { return self.SentinelCore; }
 
 function normalizeDomain(input) {
   if (!input) return '';
@@ -79,7 +94,8 @@ function cleanDomainList(list) {
 
 function statKeyFor(kind) {
   switch (kind) {
-    case 'blocked-redirect': return 'redirects';
+    case 'blocked-redirect':
+    case 'ad-redirect': return 'redirects';
     case 'blocked-popup': return 'popups';
     case 'blocked-link':
     case 'blocked-external-click': return 'links';
@@ -87,6 +103,8 @@ function statKeyFor(kind) {
     case 'blocked-form': return 'forms';
     case 'blocked-overlay': return 'overlays';
     case 'prompt-redirect': return 'prompts';
+    case 'blocked-ad': return 'ads';
+    case 'blocked-hijack': return 'hijacks';
     default: return null;
   }
 }
@@ -99,10 +117,9 @@ async function loadState() {
   const stored = result.settings || {};
   settings = Object.assign({}, DEFAULTS, stored);
   if ((Number(stored.schemaVersion) || 0) < SCHEMA_VERSION) {
-    // v3 rebalanced the guard. The v2 default ("all") blocked every cross-site
-    // hop, including legitimate robot-check / OAuth redirects; reset once so an
-    // upgrade stops doing that. Users who want strictness can re-select it.
-    settings.navGuardMode = DEFAULTS.navGuardMode;
+    // v4 introduces the precise "smart" mode and chain approvals. Existing users
+    // keep their lists; the mode is aligned to the safe default once.
+    if (!stored.navGuardMode || stored.navGuardMode === 'ad') settings.navGuardMode = DEFAULTS.navGuardMode;
     settings.schemaVersion = SCHEMA_VERSION;
     await chrome.storage.local.set({ settings: settings }).catch(function () {});
   }
@@ -123,7 +140,7 @@ async function saveSettings() {
 function updateBadge() {
   const total = Object.keys(stats).reduce(function (s, k) { return s + (Number(stats[k]) || 0); }, 0);
   chrome.action.setBadgeText({ text: total > 0 ? String(total > 999 ? '999+' : total) : '' }).catch(function () {});
-  chrome.action.setBadgeBackgroundColor({ color: '#8b5cff' }).catch(function () {});
+  chrome.action.setBadgeBackgroundColor({ color: '#34d3a6' }).catch(function () {});
 }
 
 function scheduleStatsFlush() {
@@ -177,7 +194,7 @@ async function applyDynamicRules() {
     settings.allowlist.forEach(function (domain, index) {
       rules.push({
         id: 100000 + index,
-        priority: 100,
+        priority: 200,
         action: { type: 'allow' },
         condition: { urlFilter: '||' + domain + '^', resourceTypes: RESOURCE_TYPES }
       });
@@ -186,9 +203,20 @@ async function applyDynamicRules() {
     settings.customBlocklist.forEach(function (domain, index) {
       rules.push({
         id: 200000 + index,
-        priority: 50,
+        priority: 100,
         action: { type: 'block' },
         condition: { urlFilter: '||' + domain + '^', resourceTypes: RESOURCE_TYPES }
+      });
+    });
+
+    // Also allowlist the main-frame navigation to an allowlisted domain so an
+    // approved hop is never eaten by a static block rule.
+    settings.allowlist.forEach(function (domain, index) {
+      rules.push({
+        id: 300000 + index,
+        priority: 300,
+        action: { type: 'allow' },
+        condition: { urlFilter: '||' + domain + '^', resourceTypes: ['main_frame'] }
       });
     });
 
@@ -207,8 +235,42 @@ async function broadcastSettings() {
 }
 
 /* -------------------------------------------------------------------- *
+ * Approvals (chain-based)
+ * -------------------------------------------------------------------- */
+function grantApproval(tabId, url, chain) {
+  const set = approvals.get(tabId) || { urls: new Set(), hosts: new Set(), until: 0 };
+  set.urls.add(String(url));
+  set.hosts.add(C().hostOf(url));
+  if (Array.isArray(chain)) chain.forEach(function (h) { if (h) set.hosts.add(String(h)); });
+  set.until = Date.now() + APPROVAL_TTL;
+  approvals.set(tabId, set);
+}
+
+function isApproved(tabId, url) {
+  const set = approvals.get(tabId);
+  if (!set || Date.now() > set.until) { approvals.delete(tabId); return false; }
+  if (set.urls.has(String(url))) return true;
+  const host = C().hostOf(url);
+  if (host && set.hosts.has(host)) return true;
+  // same site as any approved hop
+  for (const h of set.hosts) {
+    if (C().sameSite(h, host)) return true;
+  }
+  return false;
+}
+
+/* -------------------------------------------------------------------- *
  * Navigation guard
  * -------------------------------------------------------------------- */
+function rememberGood(tabId, url, fromUrl) {
+  const st = tabState.get(tabId) || {};
+  const chain = Array.isArray(st.chain) ? st.chain.slice() : [];
+  if (fromUrl) chain.push(C().hostOf(fromUrl));
+  st.lastGood = url;
+  st.chain = chain.slice(-6);
+  tabState.set(tabId, st);
+}
+
 function handleCommitted(details) {
   if (details.frameId !== 0) return;
   const tabId = details.tabId;
@@ -219,14 +281,20 @@ function handleCommitted(details) {
   const prev = st.lastGood;
 
   if (!/^https?:/i.test(url)) {
-    tabState.set(tabId, Object.assign({}, st, { lastGood: url }));
+    st.lastGood = url;
+    tabState.set(tabId, st);
     return;
   }
 
-  // User-approved hop (an approved click / interstitial "Open" button)?
-  const appr = approvals.get(tabId);
-  const approved = Boolean(appr && appr.url === url && Date.now() < appr.until);
-  if (approved) approvals.delete(tabId);
+  // The user explicitly approved this hop (or its chain) a moment ago.
+  if (isApproved(tabId, url)) {
+    rememberGood(tabId, url, prev);
+    return;
+  }
+
+  const g = gesture.get(tabId);
+  const gestureAgeMs = g ? (Date.now() - g.at) : -1;
+  const gestureHost = (g && gestureAgeMs < GESTURE_TTL) ? (g.host || '') : '';
 
   const c = C();
   const d = c ? c.classifyNavigation({
@@ -234,47 +302,83 @@ function handleCommitted(details) {
     toUrl: url,
     transitionType: details.transitionType,
     transitionQualifiers: details.transitionQualifiers,
-    approved: approved,
+    approved: false,
     isNewTab: !prev || !/^https?:/i.test(prev),
-    gestureAgeMs: -1
+    gestureAgeMs: gestureAgeMs,
+    gestureHost: gestureHost
   }, settings) : { action: 'allow' };
 
   if (d.action === 'block') {
-    blockNavigation(tabId, url, prev, d.reason === 'known-ad' || d.reason === 'blocklist');
+    blockNavigation(tabId, url, prev, d.reason);
     return;
   }
 
-  tabState.set(tabId, Object.assign({}, st, { lastGood: url }));
+  if (d.action === 'ask') {
+    askNavigation(tabId, url, prev, d.reason);
+    return;
+  }
+
+  rememberGood(tabId, url, prev);
 }
 
 /**
- * Send the user to the extension's interstitial instead of the blocked page.
- * The interstitial never auto-redirects, so a site that redirects on every load
- * cannot win in a loop; the user decides explicitly.
+ * A navigation the guard is unsure about: bounce the tab back to the page it was
+ * on and ask the user in-page. If we cannot (no previous page), use the
+ * interstitial. This never loops, because we return to a page *we* control.
  */
-function blockNavigation(tabId, blockedUrl, prev, isAd) {
+function askNavigation(tabId, toUrl, prev, reason) {
+  const c = C();
+  recordBlock(reason === 'known-ad' || reason === 'known-gateway' ? 'ad-redirect' : 'blocked-hijack');
+  logBlocked({ kind: reason === 'known-ad' ? 'ad-redirect' : 'hijack', url: toUrl, host: c ? c.hostOf(toUrl) : '' });
+
+  const payload = {
+    url: toUrl,
+    from: prev || '',
+    reason: reason || 'auto-redirect',
+    host: c ? c.hostOf(toUrl) : '',
+    kind: 'navigation-guard'
+  };
+
+  if (prev && /^https?:/i.test(prev)) {
+    // Park the pending ask; deliver it when the previous page signals readiness.
+    pendingAsk.set(tabId, payload);
+    chrome.tabs.update(tabId, { url: prev }).catch(function () {
+      showInterstitial(tabId, payload);
+    });
+  } else {
+    showInterstitial(tabId, payload);
+  }
+}
+
+/** Hard fallback: our own page, which a site can never loop against. */
+function blockNavigation(tabId, blockedUrl, prev, reason) {
+  const c = C();
+  recordBlock(reason === 'known-ad' || reason === 'known-gateway' ? 'ad-redirect' : 'blocked-redirect');
+  logBlocked({ kind: reason === 'known-ad' ? 'ad-redirect' : 'redirect', url: blockedUrl, host: c ? c.hostOf(blockedUrl) : '' });
+  showInterstitial(tabId, {
+    url: blockedUrl,
+    from: prev || '',
+    reason: reason === 'known-ad' || reason === 'known-gateway' ? 'ad' : 'external',
+    host: c ? c.hostOf(blockedUrl) : ''
+  });
+}
+
+function showInterstitial(tabId, payload) {
   const st = tabState.get(tabId) || {};
   const now = Date.now();
   if (!st.blockAt || now - st.blockAt > 4000) st.blockCount = 0;
   st.blockCount = (st.blockCount || 0) + 1;
   st.blockAt = now;
   tabState.set(tabId, st);
-
-  const c = C();
-  recordBlock('blocked-redirect');
-  logBlocked({ kind: isAd ? 'ad-redirect' : 'redirect', url: blockedUrl, host: c ? c.hostOf(blockedUrl) : '' });
-
-  // Cooldown: if a page keeps hammering us, don't thrash — just settle.
-  if (st.blockCount > 5) return;
+  if (st.blockCount > 6) return; // stop thrashing
 
   let target;
   try {
     target = chrome.runtime.getURL('blocked.html') +
-      '?to=' + encodeURIComponent(blockedUrl) +
-      '&from=' + encodeURIComponent(prev || '') +
-      '&reason=' + encodeURIComponent(isAd ? 'ad' : 'external');
+      '?to=' + encodeURIComponent(payload.url || '') +
+      '&from=' + encodeURIComponent(payload.from || '') +
+      '&reason=' + encodeURIComponent(payload.reason || 'external');
   } catch (e) { return; }
-
   chrome.tabs.update(tabId, { url: target }).catch(function () {});
 }
 
@@ -290,8 +394,16 @@ try {
 } catch (e) { /* webNavigation unavailable */ }
 
 chrome.tabs.onRemoved.addListener(function (tabId) {
-  tabState.delete(tabId); approvals.delete(tabId);
+  tabState.delete(tabId); approvals.delete(tabId); gesture.delete(tabId); pendingAsk.delete(tabId);
 });
+
+try {
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(function (details) {
+    // A window/tab opened by a script gets a fresh tab id; nothing to do here yet,
+    // but keep the hook so pop-up chains can be traced in a future version.
+    if (details && details.tabId >= 0) gesture.delete(details.tabId);
+  });
+} catch (e) {}
 
 /* -------------------------------------------------------------------- *
  * Messaging
@@ -306,8 +418,23 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
       if (message.url) logBlocked({ kind: (message.kind || '').replace('blocked-', ''), url: message.url, host: message.host });
       return undefined;
 
+    case 'click-intent':
+      if (tabId >= 0) gesture.set(tabId, { host: normalizeDomain(message.host || ''), at: Date.now(), url: String(message.url || '') });
+      return undefined;
+
+    case 'page-ready': {
+      // Deliver any pending ask to the freshly-loaded page.
+      const ask = tabId >= 0 ? pendingAsk.get(tabId) : null;
+      if (ask && tabId >= 0) pendingAsk.delete(tabId);
+      sendResponse({ ask: ask || null, settings: settings });
+      return undefined;
+    }
+
     case 'approve-nav':
-      if (tabId >= 0 && message.url) approvals.set(tabId, { url: String(message.url), until: Date.now() + 6000 });
+      if (tabId >= 0) {
+        grantApproval(tabId, message.url, message.chain);
+        if (message.url) rememberGood(tabId, String(message.url), '');
+      }
       sendResponse({ ok: true });
       return undefined;
 
@@ -320,21 +447,31 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
 
     case 'navigate-tab':
       if (tabId >= 0 && message.url) {
-        chrome.tabs.update(tabId, { url: String(message.url) }).catch(function () {});
+        if (message.url === '__back__') {
+          chrome.tabs.goBack(tabId).catch(function () {});
+        } else {
+          chrome.tabs.update(tabId, { url: String(message.url) }).catch(function () {});
+        }
       }
       sendResponse({ ok: true });
       return undefined;
 
     case 'get-state':
-      sendResponse({ settings: settings, stats: stats, blockedLog: blockedLog });
+      sendResponse({
+        settings: settings,
+        stats: stats,
+        blockedLog: blockedLog,
+        tab: tabId >= 0 ? { navGuard: true } : null
+      });
       return undefined;
 
     case 'set-settings':
       settings = Object.assign({}, DEFAULTS, message.settings || {});
       settings.allowlist = cleanDomainList(settings.allowlist);
       settings.customBlocklist = cleanDomainList(settings.customBlocklist);
+      settings.schemaVersion = SCHEMA_VERSION;
       saveSettings().then(function () { sendResponse({ ok: true, settings: settings }); }).catch(function (e) {
-        sendResponse({ ok: false, error: String(e && e.message || e) });
+        sendResponse({ ok: false, error: String((e && e.message) || e) });
       });
       return true;
 

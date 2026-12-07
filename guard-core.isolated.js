@@ -1,22 +1,31 @@
 /**
- * Comic Guard — guard-core.js   (v3)
+ * Sentinel — guard-core.js   (v4)
  * Nerdy Prince · shared, side-effect-free decision core.
  *
- * Loaded in BOTH the isolated content-script world and the page's MAIN world,
- * and imported directly by the Node unit tests. It must never touch the DOM.
+ * Loaded in BOTH the isolated content-script world and the page's MAIN world, and
+ * imported directly by the Node unit tests. It must never touch the DOM.
  *
- * v3 philosophy: a guard must be *precise*, not merely strict. Blocking every
- * pop-up and every cross-site hop breaks the web (GitHub profile editing,
- * OAuth logins, robot-check redirects), while doing nothing about the ad hosts
- * that actually hijack you. So every decision below is anchored to a concrete
- * signal: a known ad/tracker host, a known ad gateway, or the user's own
- * gesture — never to "it left the site" alone.
+ * v4 philosophy — catch the *real* hijacks, in the right order:
+ *
+ *   1. A user's explicit choice always wins. Every decision carries a precise
+ *      `reason` and, when blocked, a `nextUrl` so the guard can offer the exact
+ *      destination back. (In v3 an approved hop to a known‑ad host was re‑blocked
+ *      forever — the "I allow it and it still blocks me" bug.)
+ *   2. Judge a click by its whole *destination chain*, not just the first hop.
+ *      `?url=`, `?u=`, `?redirect=`… gateways are resolved transitively, so a link
+ *      that looks harmless but ends on an ad host is caught.
+ *   3. Judge a navigation by what the user actually intended. A hop that follows
+ *      a real gesture is allowed when it lands where the click pointed; a hop that
+ *      follows a gesture but lands somewhere *else*, or arrives with no gesture at
+ *      all, is the classic hijack and is stopped.
+ *
+ * Nothing here blocks merely because a user "left the site".
  */
 (function (root, factory) {
   'use strict';
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.ComicGuardCore = api;
+  else root.SentinelCore = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
@@ -24,18 +33,21 @@
    * Knowledge bases
    * ------------------------------------------------------------------ */
 
-  // Query keys ad-gateways / affiliate hops use to carry the real URL.
+  // Query keys a gateway/affiliate hop uses to carry the real destination.
   const STRONG_REDIRECT_KEYS = new Set([
     'url', 'uri', 'u', 'redirect', 'redirect_uri', 'redirect_url', 'redirecturl',
     'redir', 'target', 'to', 'dest', 'destination', 'out', 'go', 'link', 'linksrc',
-    'jump', 'adurl', 'clickurl', 'click_url', 'href', 'r', 'away', 'visit'
+    'jump', 'adurl', 'clickurl', 'click_url', 'href', 'r', 'away', 'visit',
+    'goto', 'continueurl', 'continue_url', 'nav', 'navigation', 'forward', 'final',
+    'next_url', 'nexturl', 'targeturl', 'target_url', 'location', 'return_to'
   ]);
   const WEAK_REDIRECT_KEYS = new Set([
-    'q', 'query', 'next', 'page', 'p', 'n', 'ref', 'return', 'returnurl', 'forward',
-    'open', 'site', 'frame', 'src', 'l', 'continue', 'callback', 'file'
+    'q', 'query', 'next', 'page', 'p', 'n', 'ref', 'referrer', 'return', 'returnurl',
+    'open', 'site', 'frame', 'src', 'l', 'continue', 'callback', 'file', 'link_url'
   ]);
 
-  const REDIRECT_PATH_RE = /(^|\/)(redirect|redir|go|out|away|away2|external|exit|visit|jump|link|url|click|clk|ads?|aff|partner|track|gate)(\/|$)/i;
+  // A path segment that signals a redirect/interstitial endpoint.
+  const REDIRECT_PATH_RE = /(^|\/)(redirect|redir|go|goto|out|away|away2|external|exit|visit|jump|link|url|click|clk|ads?|adv|aff|affiliate|partner|track|tracking|gate|gateway|interstitial|lp|landing|promo|sponsor|offer)(\/|$)/i;
 
   // Pure ad / tracker / analytics / ad-SDK hosts. Never a legitimate destination.
   const KNOWN_AD_HOSTS = [
@@ -53,7 +65,7 @@
     'media.net', '33across.com', 'bidswitch.net', 'districtm.io', 'ezoic.net', 'ezoic.com',
     'adthrive.com', 'yieldmo.com', 'sovrn.com', 'lijit.com', 'gumgum.com',
     'adform.net', 'smartadserver.com', 'sizmek.com', 'flashtalking.com',
-    'adnxs.com', 'turn.com', 'mediaplex.com', 'mathtag.com', 'tapad.com',
+    'turn.com', 'mediaplex.com', 'mathtag.com', 'tapad.com',
     'agkn.com', 'rlcdn.com', 'krxd.net', 'demdex.net', 'everesttech.net',
     'advertising.com', 'atwola.com', 'tribalfusion.com', 'yieldmanager.com', 'zedo.com',
     // Pop / push ad networks
@@ -77,7 +89,7 @@
   ];
 
   // Pay-per-click / monetised "you must pass this" gateways. These are the only
-  // hosts we unwrap (?url=) and block: their whole purpose is to bounce you.
+  // hosts we unwrap (?url=) and, by default, block: their whole purpose is to bounce you.
   const KNOWN_REDIRECTORS = [
     'adf.ly', 'adfoc.us', 'adco.la', 'adfocus.com', 'adfly-mirror.com',
     'sh.st', 'shield.ski', 'shorte.st', 'short.to', 'linkvertise.com',
@@ -92,8 +104,8 @@
     'linkshortify.com', 'droplink.co', 'clickscoin.com', 'go.flow-forge.com'
   ];
 
-  // Plain link shorteners. We never *block* these (t.co would break every X
-  // link); they are listed only so the UI can flag that the destination is hidden.
+  // Plain link shorteners. Never *blocked* (t.co would break every X link); they
+  // are listed so the UI can flag that the destination is hidden.
   const KNOWN_SHORTENERS = [
     't.co', 'bit.ly', 'bit.do', 'goo.gl', 'goo.gle', 'tinyurl.com', 'rb.gy',
     'is.gd', 'v.gd', 'ow.ly', 'buff.ly', 'mcaf.ee', 'qr.net', 'x.co', 's.id',
@@ -101,8 +113,8 @@
     'urlz.fr', 'surl.li', 'shorturl.gg', 'lean.co', 'ht.ly', 's2r.co'
   ];
 
-  // Hosts that are allowed to open as a pop-up on a genuine user gesture
-  // (login, identity, checkout) even when it is a different site.
+  // Hosts that may open as a pop-up on a genuine user gesture (login, identity,
+  // checkout) even when it is a different site.
   const POPUP_SAFE_HINT = [
     'accounts.google.com', 'login.live.com', 'login.microsoftonline.com',
     'appleid.apple.com', 'github.com', 'paypal.com', 'stripe.com',
@@ -114,6 +126,11 @@
   const TRUSTED_TRANSITIONS = new Set([
     'typed', 'auto_bookmark', 'start_page', 'reload', 'form_submit',
     'keyword', 'keyword_generated', 'generated', 'auto_toplevel'
+  ]);
+
+  /** Every host we can prove is advertising / tracking infrastructure. */
+  const TRACKER_HOSTS = KNOWN_AD_HOSTS.concat([
+    'scorecardresearch.com', 'quantserve.com', 'crwdcntrl.net', 'bluekai.com'
   ]);
 
   /* Common multi-label public suffixes (small, pragmatic subset). */
@@ -206,6 +223,7 @@
   function isKnownAdHost(host) { return matchAny(host, KNOWN_AD_HOSTS); }
   function isKnownRedirector(host) { return matchAny(host, KNOWN_REDIRECTORS); }
   function isKnownShortener(host) { return matchAny(host, KNOWN_SHORTENERS); }
+  function isKnownTracker(host) { return matchAny(host, TRACKER_HOSTS); }
   function isSafePopupHint(host) { return matchAny(host, POPUP_SAFE_HINT); }
 
   /** Is this host something we must never let a page use? */
@@ -230,10 +248,9 @@
   /**
    * Peel redirect wrappers ("https://gate/?url=https%3A%2F%2Ftarget").
    *
-   * v3 only unwraps a URL when the carrier is a known ad-gateway OR its path
-   * literally says redirect/out/gate/... — otherwise legitimate parameters such
-   * as an OAuth `redirect_uri` would be mistaken for a wrapper and the login
-   * flow would be rewritten to the callback URL.
+   * Only unwraps a URL when the carrier is a known ad-gateway OR its path literally
+   * says redirect/out/gate/... — otherwise legitimate parameters such as an OAuth
+   * `redirect_uri` would be mistaken for a wrapper and the login flow rewritten.
    *
    * @returns {string|null} the decoded destination, or null when nothing matched.
    */
@@ -242,7 +259,7 @@
     if (!current) return null;
     let changed = false;
 
-    for (let depth = 0; depth < 5; depth++) {
+    for (let depth = 0; depth < 6; depth++) {
       const u = toURL(current, base);
       if (!isHttpURL(u)) return changed ? current : null;
       const host = u.hostname.toLowerCase();
@@ -270,17 +287,58 @@
     return changed ? current : null;
   }
 
+  /**
+   * Resolve a click/navigation to its FULL destination chain.
+   *
+   * @returns {{
+   *   raw: string, final: string, finalHost: string,
+   *   hosts: string[], chainLength: number,
+   *   unwrapped: boolean, viaAd: boolean, viaRedirector: boolean, viaTracker: boolean
+   * }}
+   */
+  function effectiveDestination(raw, base) {
+    const start = String(raw == null ? '' : raw).trim();
+    const chain = [];
+    let current = start;
+    let unwrapped = false;
+
+    for (let depth = 0; depth < 6; depth++) {
+      const u = toURL(current, base);
+      if (!isHttpURL(u)) break;
+      const host = u.hostname.toLowerCase();
+      if (chain.indexOf(host) === -1) chain.push(host);
+      const decoded = decodeRedirect(u.href, base);
+      if (!decoded || decoded === current) break;
+      current = decoded;
+      unwrapped = true;
+    }
+
+    const final = current || start;
+    const finalHost = hostOf(final, base);
+    return {
+      raw: start,
+      final: final,
+      finalHost: finalHost,
+      hosts: chain.length ? chain : (finalHost ? [finalHost] : []),
+      chainLength: chain.length,
+      unwrapped: unwrapped,
+      viaAd: chain.some(isKnownAdHost),
+      viaRedirector: chain.some(isKnownRedirector),
+      viaTracker: chain.some(isKnownTracker)
+    };
+  }
+
   /* ------------------------------------------------------------------ *
    * Decisions
    * ------------------------------------------------------------------ */
 
   function decision(action, reason, url, host) {
-    return { action: action, reason: reason, url: url || '', host: host || '' };
+    return { action: action, reason: reason, url: url || '', host: host || '', nextUrl: url || '' };
   }
 
   /**
-   * Classify a navigation target (a click, form action or meta-refresh URL).
-   * @returns {{action:'allow'|'ask'|'block', reason:string, url:string, host:string}}
+   * Classify a single navigation target (form action, meta-refresh URL, etc.).
+   * @returns {{action:'allow'|'ask'|'block', reason:string, url:string, host:string, nextUrl:string}}
    */
   function classifyTarget(raw, cfg, currentHref) {
     cfg = cfg || {};
@@ -299,7 +357,6 @@
       if (proto === 'mailto:' || proto === 'tel:' || proto === 'sms:') {
         return decision('allow', 'protocol');
       }
-      // javascript:, data:, blob:, filesystem:, about:, chrome: ...
       return decision('block', 'scheme:' + proto, value);
     }
 
@@ -324,12 +381,45 @@
   }
 
   /**
-   * Pop-ups are only stopped when they are genuinely hostile: a known ad host,
-   * an automatic (no user gesture) window, or a strict-mode non-allowlisted host.
-   * Same-origin and same-site windows are always fine — that is how GitHub's
-   * profile editor, payment editors and "open in window" views work.
+   * Classify a click by its whole destination chain. This is the core upgrade: a
+   * link that *looks* harmless but unwraps to an ad host is caught here, and a
+   * genuine cross-site link is only ever an "ask", never a silent block.
    *
-   * @param {object} opts { userActivated?:boolean, fromTopFrame?:boolean }
+   * @returns {{action, reason, url, host, nextUrl, chain, viaAd, unwrapped}}
+   */
+  function classifyClick(raw, cfg, currentHref) {
+    cfg = cfg || {};
+    if (cfg.enabled === false) return Object.assign(decision('allow', 'disabled'), { chain: [] });
+
+    const dest = effectiveDestination(raw, currentHref);
+    const out = classifyTarget(dest.final, cfg, currentHref);
+    const result = Object.assign({}, out, {
+      chain: dest.hosts,
+      viaAd: dest.viaAd,
+      viaTracker: dest.viaTracker,
+      viaRedirector: dest.viaRedirector,
+      unwrapped: dest.unwrapped,
+      original: String(raw == null ? '' : raw)
+    });
+
+    // A chain that passes through an actual ad NETWORK is the real thing we want to
+    // stop. A pure gateway (adf.ly, …) whose final destination is a normal site is
+    // the classic "unwrap and go direct" case and must be allowed — that is the
+    // whole point of peeling the wrapper.
+    if (dest.viaAd) {
+      if (result.action !== 'block') {
+        result.action = 'block';
+        result.reason = 'known-ad';
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Pop-ups are only stopped when genuinely hostile: a known ad host, an automatic
+   * (no gesture) window, or a strict-mode non-allowlisted host. Same-origin and
+   * same-site windows are always fine.
    */
   function classifyPopup(raw, cfg, currentHref, opts) {
     cfg = cfg || {};
@@ -340,7 +430,6 @@
     const value = String(raw == null ? '' : raw).trim();
     const userActivated = opts.userActivated === true;
 
-    // Blank / blob / data windows carry no destination we can judge.
     const target = (value === '' ? 'about:blank' : value);
     const u = toURL(target, currentHref);
     if (!isHttpURL(u)) {
@@ -371,8 +460,6 @@
 
     if (!userActivated) return decision('block', 'auto-popup', u.href, host);
 
-    // A real gesture, cross-site, unknown host. Allowed by default (auth,
-    // share dialogs, "open in new window"); strict mode blocks it instead.
     if (cfg.allowWhitelistedPopups === true) {
       return decision('block', 'popup-strict', u.href, host);
     }
@@ -380,17 +467,27 @@
   }
 
   /**
-   * Decide what to do with a committed top-level navigation (the tab-level
-   * navigation guard). Returns 'block' only for real threats.
+   * Decide what to do with a committed top-level navigation.
+   *
+   * Modes:
+   *  - `ad`    — only forbid ad/redirector/blocklisted hosts (conservative).
+   *  - `smart` — (default in v4) forbid ad hosts AND stop a cross-site hop the
+   *              user did not intend: one that follows no gesture, or follows a
+   *              gesture but lands somewhere other than the clicked link.
+   *  - `all`   — stop every cross-site hop the user did not start explicitly.
+   *  - `off`   — allow everything.
+   *
+   * An explicit user approval (`input.approved`) is always honoured first, even
+   * for a forbidden host — that is the v3 "I allow it and it still blocks" fix.
    *
    * @param {object} input
-   *   { fromUrl, toUrl, transitionType, transitionQualifiers, approved,
-   *     isNewTab, gestureAgeMs }
+   *   { fromUrl, toUrl, transitionType, transitionQualifiers, approved, isNewTab,
+   *     gestureAgeMs, gestureHost }
    */
   function classifyNavigation(input, cfg) {
     cfg = cfg || {};
     input = input || {};
-    const mode = cfg.navGuardMode || 'ad';
+    const mode = cfg.navGuardMode || 'smart';
 
     if (cfg.enabled === false || cfg.guardNavigation === false || mode === 'off') {
       return decision('allow', 'disabled');
@@ -402,23 +499,28 @@
 
     const toHost = hostOf(toUrl);
 
-    // Known ad / redirector / custom-blocked hosts are always stopped.
+    // 1. The user's explicit choice always wins.
+    if (input.approved === true) return decision('allow', 'approved', toUrl, toHost);
+
+    // 2. Non-http or no previous page: only forbid ad hosts, allow the rest.
+    if (input.isNewTab === true || !/^https?:/i.test(fromUrl)) {
+      const f = isForbiddenHost(toHost, cfg);
+      if (f) return decision('block', f, toUrl, toHost);
+      return decision('allow', 'no-previous', toUrl, toHost);
+    }
+
+    // 3. Same site: never a cross-site hijack.
+    if (sameSite(hostOf(fromUrl), toHost)) return decision('allow', 'same-site', toUrl, toHost);
+
+    // 4. Allowlist / safe hosts.
+    if (matchAny(toHost, cfg.allowlist)) return decision('allow', 'allowlist', toUrl, toHost);
+    if (isSafePopupHint(toHost)) return decision('allow', 'safe-host', toUrl, toHost);
+
+    // 5. Forbidden hosts are stopped in every mode except off.
     const forbidden = isForbiddenHost(toHost, cfg);
     if (forbidden) return decision('block', forbidden, toUrl, toHost);
 
-    if (matchAny(toHost, cfg.allowlist)) return decision('allow', 'allowlist', toUrl, toHost);
-
-    // "Known ads only": only the hosts above are blocked, nothing else.
-    if (mode === 'ad') return decision('allow', 'ad-mode', toUrl, toHost);
-
-    // ---------- strict mode ("all") ----------
-    if (input.approved === true) return decision('allow', 'approved', toUrl, toHost);
-    if (input.isNewTab === true || !/^https?:/i.test(fromUrl)) {
-      return decision('allow', 'no-previous', toUrl, toHost);
-    }
-    if (sameSite(hostOf(fromUrl), toHost)) return decision('allow', 'same-site', toUrl, toHost);
-    if (isSafePopupHint(toHost)) return decision('allow', 'safe-host', toUrl, toHost);
-
+    // 6. Trusted, user-meaningful transitions are never a hijack.
     const type = String(input.transitionType || '');
     if (TRUSTED_TRANSITIONS.has(type)) return decision('allow', 'trusted-transition', toUrl, toHost);
 
@@ -427,22 +529,39 @@
       return decision('allow', 'forward-back', toUrl, toHost);
     }
 
+    if (mode === 'ad') return decision('allow', 'ad-mode', toUrl, toHost);
+
+    // ---- gesture-aware modes ('smart' and 'all') ----
     const age = Number(input.gestureAgeMs);
-    if (!isNaN(age) && age >= 0 && age < 4000) {
-      return decision('allow', 'recent-gesture', toUrl, toHost);
+    const recentGesture = !isNaN(age) && age >= 0 && age < 5000;
+    const gestureHost = input.gestureHost ? normalizeHost(input.gestureHost) : '';
+
+    if (recentGesture) {
+      // The user clicked something. If we know exactly where the click pointed,
+      // a hop that lands there is intended; a hop that diverges is a hijack.
+      if (gestureHost) {
+        if (sameSite(gestureHost, toHost)) {
+          return decision('allow', 'click-matched', toUrl, toHost);
+        }
+        return decision('ask', 'click-diverged', toUrl, toHost);
+      }
+      // A click on an element we could not resolve (a scripted button/div). A
+      // same-site hop is fine; a cross-site hop right after a click is exactly
+      // the "button ships you to an advertiser" case — ask, do not silently allow.
+      return decision('ask', 'click-cross-site', toUrl, toHost);
     }
 
-    // Cross-site hop the user never asked for, on a page with no recent gesture:
-    // a script-, meta- or server-driven redirect. Stop it at the interstitial.
+    // No gesture at all: a script, timer or server 30x moved the tab.
+    if (mode === 'smart') return decision('ask', 'auto-redirect', toUrl, toHost);
     return decision('block', 'strict-redirect', toUrl, toHost);
   }
 
   /** Rewrite a wrapper link to its direct destination when that destination is safe. */
   function sanitizeHref(raw, cfg, currentHref) {
-    const decoded = decodeRedirect(raw, currentHref);
-    if (decoded && decoded !== String(raw)) {
-      const d = classifyTarget(decoded, cfg, currentHref);
-      return d.action === 'allow' ? decoded : null;
+    const dest = effectiveDestination(raw, currentHref);
+    if (dest.unwrapped && dest.final !== String(raw)) {
+      const d = classifyTarget(dest.final, cfg, currentHref);
+      return d.action === 'allow' ? dest.final : null;
     }
     return String(raw);
   }
@@ -453,13 +572,16 @@
   }
 
   return {
+    // knowledge
     STRONG_REDIRECT_KEYS: STRONG_REDIRECT_KEYS,
     WEAK_REDIRECT_KEYS: WEAK_REDIRECT_KEYS,
     KNOWN_AD_HOSTS: KNOWN_AD_HOSTS,
     KNOWN_REDIRECTORS: KNOWN_REDIRECTORS,
     KNOWN_SHORTENERS: KNOWN_SHORTENERS,
+    TRACKER_HOSTS: TRACKER_HOSTS,
     POPUP_SAFE_HINT: POPUP_SAFE_HINT,
     TRUSTED_TRANSITIONS: TRUSTED_TRANSITIONS,
+    // hosts
     normalizeHost: normalizeHost,
     hostMatches: hostMatches,
     matchAny: matchAny,
@@ -472,11 +594,16 @@
     isKnownAdHost: isKnownAdHost,
     isKnownRedirector: isKnownRedirector,
     isKnownShortener: isKnownShortener,
+    isKnownTracker: isKnownTracker,
     isSafePopupHint: isSafePopupHint,
     isForbiddenHost: isForbiddenHost,
+    // redirects
     looksLikeAbsoluteUrl: looksLikeAbsoluteUrl,
     decodeRedirect: decodeRedirect,
+    effectiveDestination: effectiveDestination,
+    // decisions
     classifyTarget: classifyTarget,
+    classifyClick: classifyClick,
     classifyPopup: classifyPopup,
     classifyNavigation: classifyNavigation,
     sanitizeHref: sanitizeHref,

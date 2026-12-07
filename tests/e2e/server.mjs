@@ -48,6 +48,7 @@ const START_PAGE = `<!doctype html>
     <a id="extlink" href="#">external link</a>
     <a id="samlink" href="/final.html?marker=same">same-origin link</a>
     <a id="wrapperlink" href="#">wrapper link</a>
+    <a id="chainlink" href="#">chained gateway link</a>
     <a id="blanklink" target="_blank" href="#">blank external</a>
   </p>
   <p>
@@ -58,6 +59,7 @@ const START_PAGE = `<!doctype html>
     <button id="assignbtn" type="button">location.assign</button>
     <button id="formbtn" type="button">submit form</button>
     <span id="divnav" role="link" style="cursor:pointer;text-decoration:underline;color:#c00">div click-hijack</span>
+    <span id="hijackbtn" role="button" style="cursor:pointer;text-decoration:underline;color:#c00">button hijack</span>
   </p>
   <script>
     var EXTERNAL = 'http://localhost:${PORT}/final.html?marker=click';
@@ -68,6 +70,7 @@ const START_PAGE = `<!doctype html>
     window.__origin = location.origin;
     document.getElementById('extlink').setAttribute('href', EXTERNAL);
     document.getElementById('wrapperlink').setAttribute('href', 'https://adf.ly/1?url=' + encodeURIComponent('http://localhost:${PORT}/final.html?marker=wrapped'));
+    document.getElementById('chainlink').setAttribute('href', 'https://adf.ly/1?url=' + encodeURIComponent('https://landing.example.net/out?url=' + encodeURIComponent('https://x.doubleclick.net/ad')));
     document.getElementById('blanklink').setAttribute('href', 'http://localhost:${PORT}/final.html?marker=blank');
     document.getElementById('popbtn').addEventListener('click', function(){ window.__popupHandle = window.open(POPUP, '_blank'); });
     document.getElementById('samepopbtn').addEventListener('click', function(){ window.__popupHandle = window.open(SAMEPOPUP, '_blank'); });
@@ -76,6 +79,7 @@ const START_PAGE = `<!doctype html>
     document.getElementById('assignbtn').addEventListener('click', function(){ location.assign(EXTERNAL); });
     document.getElementById('formbtn').addEventListener('click', function(){ var f=document.createElement('form'); f.method='get'; f.action=EXTERNAL; document.body.appendChild(f); f.submit(); });
     document.getElementById('divnav').addEventListener('click', function(){ location.href = EXTERNAL; });
+    document.getElementById('hijackbtn').addEventListener('click', function(){ window.open('http://doubleclick.net:${PORT}/ad.html?marker=hijack', '_blank'); });
 
     var params = new URLSearchParams(location.search);
     var vector = params.get('vector');

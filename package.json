@@ -1,0 +1,26 @@
+{
+  "name": "sentinel",
+  "version": "4.0.0",
+  "description": "Sentinel — precise anti-redirect, anti-popup and ad shield for Chrome/Chromium (MV3) by Nerdy Prince.",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Nerdy-Prince/sentinel.git"
+  },
+  "homepage": "https://github.com/Nerdy-Prince/sentinel#readme",
+  "bugs": {
+    "url": "https://github.com/Nerdy-Prince/sentinel/issues"
+  },
+  "author": "Nerdy Prince (https://github.com/Nerdy-Prince)",
+  "license": "MIT",
+  "scripts": {
+    "test:unit": "node tests/guard.test.js && node tests/core-parity.test.js",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test": "npm run test:unit && npm run test:e2e",
+    "sync-core": "node tests/sync-core.mjs",
+    "shots": "node tests/e2e/shots.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.49.1"
+  }
+}

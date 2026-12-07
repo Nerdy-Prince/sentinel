@@ -1,5 +1,5 @@
 /**
- * Comic Guard — blocked.js
+ * Sentinel — blocked.js   (v4)
  * Controller for the navigation-guard interstitial page.
  */
 'use strict';
@@ -37,14 +37,14 @@
 
   $('openBtn').addEventListener('click', async function () {
     if (!to) return;
-    await send({ type: 'approve-nav', url: to });
+    await send({ type: 'approve-nav', url: to, chain: [hostOf(to)] });
     go(to);
   });
 
   $('alwaysBtn').addEventListener('click', async function () {
     if (!to) return;
     await send({ type: 'add-allow', domain: hostOf(to) });
-    await send({ type: 'approve-nav', url: to });
+    await send({ type: 'approve-nav', url: to, chain: [hostOf(to)] });
     go(to);
   });
 

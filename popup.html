@@ -3,17 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Comic Guard</title>
+  <title>Sentinel</title>
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
   <header class="hero">
     <div class="hero-glow"></div>
-    <img class="brand-mark" src="icons/icon128.png" alt="Nerdy Prince">
+    <img class="brand-mark" src="icons/icon48.png" alt="Nerdy Prince">
     <div class="hero-text">
-      <div class="eyebrow">NERDY PRINCE <span>//</span> COMIC GUARD</div>
-      <h1>کامیک گارد <small>v3</small></h1>
-      <p>سپر دقیق ضد ریدایکت، پاپ‌آپ و تبلیغات</p>
+      <div class="eyebrow">NERDY PRINCE <span>//</span> SENTINEL</div>
+      <h1>سنتینل <small>v4</small></h1>
     </div>
     <button id="statusPill" class="status-pill" type="button" title="روشن / خاموش">
       <i></i><b>فعال</b>
@@ -34,14 +33,35 @@
 
     <section class="panel">
       <div class="section-head">
+        <span class="section-icon">🎯</span>
+        <h2>حالت گارد</h2>
+      </div>
+      <div class="mode-grid" id="modeGrid">
+        <button type="button" class="mode" data-mode="smart">
+          <b>هوشمند</b><small>پیشنهادی · دقیق</small>
+        </button>
+        <button type="button" class="mode" data-mode="ad">
+          <b>فقط تبلیغات</b><small>محافظه‌کارانه</small>
+        </button>
+        <button type="button" class="mode" data-mode="all">
+          <b>سخت‌گیرانه</b><small>هر خروج خارجی</small>
+        </button>
+        <button type="button" class="mode" data-mode="off">
+          <b>خاموش</b><small>گارد ناوبری</small>
+        </button>
+      </div>
+      <p class="hint">در حالت هوشمند، هر خروج خودکار (بدون کلیک) و هر کلیکی که به مقصد دیگری برود، قبل از وقوع گرفته و از شما پرسیده می‌شود.</p>
+    </section>
+
+    <section class="panel">
+      <div class="section-head">
         <span class="section-icon">👑</span>
         <h2>لایه‌های دفاعی</h2>
-        <span class="section-tag">PRO</span>
       </div>
 
       <label class="toggle-row featured" for="askBeforeRedirect">
         <span class="toggle-icon">❓</span>
-        <span class="toggle-copy"><strong>بپرس قبل از ریدایکت</strong><small>هر خروج، اول از تو اجازه می‌گیرد</small></span>
+        <span class="toggle-copy"><strong>بپرس قبل از ریدایکت</strong><small>هر خروج، اول از شما اجازه می‌گیرد</small></span>
         <input type="checkbox" id="askBeforeRedirect" class="switch">
       </label>
 
@@ -87,22 +107,6 @@
         <input type="checkbox" id="cosmetics" class="switch">
       </label>
 
-      <label class="toggle-row" for="guardNavigation">
-        <span class="toggle-icon">🧭</span>
-        <span class="toggle-copy"><strong>گارد ناوبری سطح‌تب</strong><small>ریدایرکت‌های خودکارِ اسکریپتی و سرور را برمی‌گرداند</small></span>
-        <input type="checkbox" id="guardNavigation" class="switch">
-      </label>
-
-      <div class="select-row">
-        <span class="toggle-icon">🎚️</span>
-        <span class="toggle-copy"><strong>حالت گارد ناوبری</strong><small>سخت‌گیری در برابر ریدایرکت‌ها</small></span>
-        <select id="navGuardMode">
-          <option value="ad">فقط تبلیغات و ریدایرکت‌های شناخته‌شده (پیشنهادی)</option>
-          <option value="all">سخت‌گیرانه: هر خروج خارجی</option>
-          <option value="off">خاموش</option>
-        </select>
-      </div>
-
       <label class="toggle-row subtle" for="allowWhitelistedPopups">
         <span class="toggle-icon">⚙️</span>
         <span class="toggle-copy"><strong>پاپ‌آپ فقط برای دامنه‌های مجاز</strong><small>سخت‌گیرانه · پیش‌فرض: پاپ‌آپ‌های واقعیِ کاربر باز می‌شوند</small></span>
@@ -115,7 +119,7 @@
         <span class="section-icon">📜</span>
         <h2>دامنه‌ها</h2>
       </div>
-      <p class="hint">دامنه‌های مجاز: ریدایکت به آن‌ها بدون پرسش انجام می‌شود (یک در هر خط).</p>
+      <p class="hint">دامنه‌های مجاز: ریدایرکت به آن‌ها بدون پرسش انجام می‌شود (یک در هر خط).</p>
       <textarea id="allowlist" rows="2" dir="ltr" spellcheck="false" placeholder="mirror.example.org"></textarea>
       <div id="allowChips" class="chips"></div>
       <p class="hint hint-spaced">دامنه‌های مسدود: هیچ درخواستی به آن‌ها نمی‌رسد.</p>
@@ -128,12 +132,14 @@
         <h2>گزارش عملکرد</h2>
       </div>
       <div class="stats">
-        <div><span id="statRedirects">0</span><small>ریدایکت</small></div>
+        <div><span id="statRedirects">0</span><small>ریدایرکت</small></div>
+        <div><span id="statHijacks">0</span><small>کلیک‌ربایی</small></div>
         <div><span id="statPopups">0</span><small>پاپ‌آپ</small></div>
         <div><span id="statLinks">0</span><small>لینک</small></div>
         <div><span id="statMeta">0</span><small>متا</small></div>
         <div><span id="statForms">0</span><small>فرم</small></div>
         <div><span id="statOverlays">0</span><small>اورلی</small></div>
+        <div><span id="statAds">0</span><small>تبلیغ</small></div>
       </div>
       <div class="actions">
         <button id="testBtn" type="button" class="btn btn-primary">🧪 تست سپر</button>
@@ -164,8 +170,8 @@
     <div class="brand-links">
       <a href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener">👤 Nerdy Prince</a>
       <a href="https://x.com/Nerdy_Prince1" target="_blank" rel="noopener">𝕏 @Nerdy_Prince1</a>
-      <a href="https://github.com/Nerdy-Prince/anti-redirect-shield" target="_blank" rel="noopener">📦 مخزن</a>
-      <a href="https://github.com/Nerdy-Prince/anti-redirect-shield/issues" target="_blank" rel="noopener">🐞 گزارش مشکل</a>
+      <a href="https://github.com/Nerdy-Prince/sentinel" target="_blank" rel="noopener">📦 مخزن</a>
+      <a href="https://github.com/Nerdy-Prince/sentinel/issues" target="_blank" rel="noopener">🐞 گزارش مشکل</a>
     </div>
     <div class="credit"><span class="crown">👑</span> Crafted by <a href="https://github.com/Nerdy-Prince" target="_blank" rel="noopener">Nerdy Prince</a> · برای اعمال کامل، صفحه را ریلود کن</div>
   </footer>

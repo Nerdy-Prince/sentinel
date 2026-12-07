@@ -1,11 +1,12 @@
 /**
- * Comic Guard — injected.js   (v2)
+ * Sentinel — injected.js   (v4)
  * Nerdy Prince · MAIN-world guard.
  *
  * Runs at document_start inside the page's own world so it can neutralise
- * window.open and harden links/forms before site scripts run. Navigation of the
- * top document that is triggered by a *click* is handled by content.js (isolated
- * world) so the event reaches the page only when the user approves.
+ * window.open and harden links/forms/meta before site scripts run. It records the
+ * user's click *intent* (where a click was headed) and shares it with the isolated
+ * brain and the service worker, which is what lets the navigation guard tell an
+ * intended hop apart from a hijack.
  */
 (function () {
   'use strict';
@@ -13,7 +14,7 @@
   if (window.__npGuardMain) return;
   window.__npGuardMain = true;
 
-  const C = window.ComicGuardCore;
+  const C = window.SentinelCore;
   if (!C) return;
 
   const TAG = '__NP_CG__';
@@ -61,24 +62,19 @@
   /* ------------------------------------------------------------------ *
    * Isolated world bridge
    * ------------------------------------------------------------------ */
-  const pending = new Map();
   let seq = 0;
-
   function notify(type, detail) {
-    if (!ready) queueNotify(type, detail);
-    else post(type, detail);
+    if (!ready) { queueNotify(type, detail); return; }
+    post(type, detail);
   }
 
   const notifyQueue = [];
-  function queueNotify(type, detail) {
-    notifyQueue.push([type, detail]);
-  }
+  function queueNotify(type, detail) { notifyQueue.push([type, detail]); }
   function post(type, detail) {
     try {
       window.postMessage({ tag: TAG, dir: DIR_IN, nonce: nonce, type: type, detail: detail || {}, ts: Date.now() }, '*');
     } catch (e) { /* ignore */ }
   }
-
   function flushQueue() {
     while (notifyQueue.length) {
       const item = notifyQueue.shift();
@@ -176,7 +172,7 @@
   /* ------------------------------------------------------------------ *
    * Forms — form.submit() does not fire a submit event, so patch it.
    * ------------------------------------------------------------------ */
-  if (cfg.guardForms !== false) patchFormSubmit();
+  patchFormSubmit();
   patchMetaInsertion();
 
   function patchFormSubmit() {
@@ -187,6 +183,7 @@
         configurable: true,
         writable: true,
         value: function submit() {
+          if (cfg.guardForms === false) return realSubmit.apply(this, arguments);
           const url = resolveFormTarget(this);
           if (url) {
             const d = C.classifyTarget(url, cfg, location.href);
@@ -205,25 +202,16 @@
     try {
       const action = form.getAttribute('action') || form.action || location.href;
       if (!action) return '';
-      const method = (form.getAttribute('method') || 'get').toLowerCase();
       const u = C.toURL(action, location.href);
-      if (!u) return action;
-      if (method === 'get' && !u.search && form.elements) {
-        return u.href; // query string is irrelevant to the origin decision
-      }
-      return u.href;
+      return u ? u.href : action;
     } catch (e) { return ''; }
   }
 
   /* ------------------------------------------------------------------ *
    * Meta refresh — remove before it fires; classify and notify.
    * ------------------------------------------------------------------ */
-  function metaRefreshURL(el) {
-    return parseMetaContent(el.getAttribute('content'));
-  }
-
   function parseMetaContent(content) {
-    const m = String(content || '').match(/^\s*[\d.]+\s*(?:[;,]\s*url\s*=\s*)?["']?\s*([^"'\s;]+)?/i);
+    const m = String(content || '').match(/^\s*[\d.]+\s*(?:[;,]?\s*url\s*=\s*)?["']?\s*([^"'\s;]+)?/i);
     return m && m[1] ? m[1].trim() : '';
   }
 
@@ -253,6 +241,7 @@
 
   /** Returns false when the refresh meta must not be inserted. */
   function gateMetaInsert(node) {
+    if (cfg.guardMetaRefresh === false) return true;
     if (!isRefreshMeta(node)) return true;
     const md = metaDecisionForContent(node.getAttribute('content'));
     if (md.d.action === 'allow') return true;
@@ -297,7 +286,7 @@
       Object.defineProperty(Element.prototype, 'setAttribute', {
         configurable: true, writable: true,
         value: function (name, value) {
-          if (this && this.tagName === 'META') {
+          if (this && this.tagName === 'META' && cfg.guardMetaRefresh !== false) {
             try {
               const lower = String(name).toLowerCase();
               if (lower === 'http-equiv' && /refresh/i.test(String(value))) {
@@ -318,16 +307,12 @@
   function handleMeta(el) {
     if (!el || el.tagName !== 'META') return;
     if (!/refresh/i.test(el.getAttribute('http-equiv') || '')) return;
-    const target = metaRefreshURL(el);
+    const target = parseMetaContent(el.getAttribute('content'));
     const d = target ? C.classifyTarget(target, cfg, location.href) : { action: 'block', reason: 'meta', url: '' };
     if (d.action === 'allow') return; // leave a safe same-origin refresh alone
     try { el.remove(); } catch (e) {}
     if (cfg.guardMetaRefresh === false) return;
-    if (d.action === 'ask') {
-      notify('blocked-meta-refresh', { url: d.url || target, content: target, reason: d.reason, topFrame: window === window.top });
-    } else {
-      notify('blocked-meta-refresh', { url: d.url || target, content: target, reason: d.reason, blocked: true, topFrame: window === window.top });
-    }
+    notify('blocked-meta-refresh', { url: d.url || target, content: target, reason: d.reason, blocked: d.action !== 'ask', topFrame: window === window.top });
   }
 
   /* ------------------------------------------------------------------ *
@@ -339,11 +324,11 @@
     if (href == null) return;
 
     if (cfg.unwrapRedirectParams !== false) {
-      const decoded = C.decodeRedirect(href, location.href);
-      if (decoded && decoded !== href) {
-        const d = C.classifyTarget(decoded, cfg, location.href);
+      const dest = C.effectiveDestination(href, location.href);
+      if (dest.unwrapped && dest.final !== href) {
+        const d = C.classifyTarget(dest.final, cfg, location.href);
         if (d.action === 'allow') {
-          el.setAttribute('href', decoded);
+          el.setAttribute('href', dest.final);
         } else if (d.action === 'block') {
           el.setAttribute('data-np-blocked-href', href);
           el.setAttribute('href', '#');
@@ -359,6 +344,26 @@
         el.setAttribute('target', '_self');
       }
     }
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Click intent — the signal the navigation guard needs
+   * ------------------------------------------------------------------ */
+  function onIntentClick(event) {
+    if (cfg.enabled === false) return;
+    if (event.button != null && event.button !== 0 && event.button !== 1) return;
+    let host = '';
+    try {
+      const anchor = event.target && event.target.closest ? event.target.closest('a[href], area[href]') : null;
+      if (anchor) {
+        const href = anchor.getAttribute('href');
+        if (href != null && href !== '' && href.charAt(0) !== '#') {
+          const dest = C.effectiveDestination(href, location.href);
+          host = dest.finalHost || '';
+        }
+      }
+    } catch (e) { /* ignore */ }
+    notify('click-intent', { host: host, url: location.href, ts: Date.now() });
   }
 
   /* ------------------------------------------------------------------ *
@@ -403,11 +408,18 @@
     document.addEventListener('DOMContentLoaded', function () { sweep(document.documentElement); }, { once: true });
   } catch (e) { /* the core guards above still stand */ }
 
+  /* Click intent listener — capture phase, before site handlers mutate the DOM. */
+  try {
+    window.addEventListener('pointerdown', onIntentClick, true);
+    window.addEventListener('click', onIntentClick, true);
+    window.addEventListener('auxclick', onIntentClick, true);
+  } catch (e) { /* ignore */ }
+
   /* ------------------------------------------------------------------ *
    * Self-test
    * ------------------------------------------------------------------ */
   function runSelfTest() {
-    try { window.open('https://comic-guard.invalid/self-test-popup', '_blank'); } catch (e) {}
+    try { window.open('https://sentinel.invalid/self-test-popup', '_blank'); } catch (e) {}
     notify('self-test-finished', {});
   }
 
