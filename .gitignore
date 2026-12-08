@@ -19,3 +19,5 @@ _metadata/
 *.crx
 *.pem
 *.zip
+
+dist/
