@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sentinel — ریدایرکت مسدود شد</title>
   <style>
-    :root { --mint:#56e1c0; --violet:#a67bff; --blue:#5b8cff; --danger:#ff5c7a; --ink:#070a12; }
+    :root { --mint:#fb5b77; --violet:#e85bc0; --blue:#ff8aa6; --danger:#ff5c7a; --ink:#070a12; }
     * { box-sizing: border-box; }
     html, body { height: 100%; margin: 0; }
     body {
@@ -13,8 +13,8 @@
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; direction: rtl; color: #eef2fb;
       background:
         radial-gradient(60% 60% at 88% 0%, rgba(255,92,122,.18), transparent 60%),
-        radial-gradient(70% 70% at 0% 0%, rgba(166,123,255,.18), transparent 55%),
-        radial-gradient(80% 80% at 50% 120%, rgba(86,225,192,.16), transparent 60%),
+        radial-gradient(70% 70% at 0% 0%, rgba(232,91,192,.18), transparent 55%),
+        radial-gradient(80% 80% at 50% 120%, rgba(251,91,119,.16), transparent 60%),
         #080b12;
     }
     .grid-bg { position: fixed; inset: 0; pointer-events: none; opacity: .5;
@@ -30,7 +30,7 @@
     @keyframes pop { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
     .card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: linear-gradient(90deg, var(--danger), var(--violet) 48%, var(--mint)); }
     .brand { display: flex; align-items: center; gap: 9px; color: var(--mint); font-size: 12px; letter-spacing: .4px; }
-    .mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); font-weight: 800; font-size: 14px; box-shadow: 0 4px 16px rgba(86,225,192,.5); }
+    .mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); font-weight: 800; font-size: 14px; box-shadow: 0 4px 16px rgba(251,91,119,.5); }
     .sep { color: #586278; }
     .badge { margin-inline-start: auto; font-size: 10px; color: #9fb0cf; border: 1px solid #33415f; border-radius: 999px; padding: 2px 10px; }
     h1 { margin: 18px 0 6px; font-size: 22px; letter-spacing: -.2px; }
@@ -43,7 +43,7 @@
     button { flex: 1; min-width: 150px; border-radius: 12px; padding: 13px 10px; font: 600 13px system-ui; cursor: pointer; border: 1px solid transparent; color: #fff; transition: transform .12s ease, filter .12s ease; }
     button:hover { transform: translateY(-1px); filter: brightness(1.12); }
     button:active { transform: none; }
-    .open { background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); box-shadow: 0 8px 24px rgba(86,225,192,.32); }
+    .open { background: linear-gradient(135deg, var(--mint), var(--blue)); color: var(--ink); box-shadow: 0 8px 24px rgba(251,91,119,.32); }
     .always { background: #17263f; color: #cfe0ff; border-color: #3a5282; }
     .back { background: #2a1b25; color: #ffb3c1; border-color: #5a2c3c; }
     .reason { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #ffb3c1; background: #2a1b25; border: 1px solid #5a2c3c; border-radius: 999px; padding: 4px 13px; margin-top: 12px; }
