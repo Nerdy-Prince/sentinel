@@ -75,7 +75,7 @@ const launchOptions = {
     '--disable-features=DialMediaRouteProvider',
     `--disable-extensions-except=${EXT}`,
     `--load-extension=${EXT}`,
-    '--host-resolver-rules=MAP doubleclick.net 127.0.0.1,MAP ads.example.net 127.0.0.1,MAP x.doubleclick.net 127.0.0.1'
+    '--host-resolver-rules=MAP doubleclick.net 127.0.0.1,MAP ads.example.net 127.0.0.1,MAP x.doubleclick.net 127.0.0.1,MAP cf-gate.example.net 127.0.0.1'
   ].filter(Boolean)
 };
 const context = await chromium.launchPersistentContext(PROFILE, launchOptions);
@@ -391,6 +391,66 @@ console.log('\n17) popup renders without errors');
   check('popup shows the Sentinel title', /سنتینل/.test(title || ''), title);
   check('popup has no console errors', errors.length === 0, errors.join(' | '));
   await p.close();
+}
+
+console.log('\n18) turning the shield off takes effect live (no reload)');
+{
+  const st0 = await getState();
+  await send({ type: 'set-settings', settings: Object.assign({}, st0.settings, { enabled: true, guardExternalClicks: true, navGuardMode: 'smart' }) });
+  await sleep(400);
+
+  const p = await newStartPage();
+  await sleep(600);
+  await p.click('#extlink');
+  const cardOn = await p.locator('.np-card').first().isVisible({ timeout: 2500 }).catch(() => false);
+  check('while ON an external click prompts', cardOn);
+  await p.locator('.np-btn.block').first().click().catch(() => {});
+  await sleep(300);
+
+  // Flip the master switch off through the same path the popup uses.
+  await send({ type: 'set-settings', settings: Object.assign({}, st0.settings, { enabled: false }) });
+  await sleep(700);
+
+  const dyn = await swEval(async () => (await chrome.declarativeNetRequest.getDynamicRules()).map((r) => r.id));
+  check('dynamic DNR rules are cleared while OFF', dyn.length === 0, JSON.stringify(dyn));
+
+  const openNative = await p.evaluate(() => /\[native code\]/.test(String(window.open)));
+  check('window.open was restored in the open tab while OFF', openNative);
+
+  await p.click('#extlink');
+  await p.waitForURL(/marker=click/, { timeout: 5000 }).catch(() => {});
+  check('external click now navigates while OFF (no reload)', /marker=click/.test(p.url()), p.url());
+  await p.close();
+
+  await send({ type: 'set-settings', settings: Object.assign({}, st0.settings, { enabled: true }) });
+  await sleep(300);
+}
+
+console.log('\n19) a Cloudflare "verify you are human" flow is never silently swallowed');
+{
+  const st1 = await getState();
+  await send({ type: 'set-settings', settings: Object.assign({}, st1.settings, { enabled: true, navGuardMode: 'smart' }) });
+  await sleep(300);
+
+  const p = await context.newPage();
+  await p.goto(BASE + '/cf', { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await p.waitForURL(/marker=cf/, { timeout: 9000 }).catch(() => {});
+  check('the challenge flow reaches the real destination', /marker=cf/.test(p.url()), p.url());
+  check('no interstitial swallowed the challenge', !p.url().includes('blocked.html'), p.url());
+  await p.close();
+}
+
+console.log('\n20) a settings write from another context reaches the worker live');
+{
+  const st2 = await getState();
+  const want = st2.settings.askBeforeRedirect === false;
+  const flipped = Object.assign({}, st2.settings, { askBeforeRedirect: want });
+  await helper.evaluate((s) => new Promise((res) => chrome.storage.local.set({ settings: s }, res)), flipped);
+  await sleep(700);
+  const after = await getState();
+  check('worker picked up the storage change', after.settings.askBeforeRedirect === want, 'want ' + want + ' got ' + after.settings.askBeforeRedirect);
+  await send({ type: 'set-settings', settings: Object.assign({}, st2.settings) });
+  await sleep(200);
 }
 
 await finish(0);

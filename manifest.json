@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sentinel — Anti-Redirect & Ad Shield",
   "short_name": "Sentinel",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Precise anti-redirect, anti-popup and ad shield by Nerdy Prince. Stops click-hijacks, forced redirects, ad gateways and pop-ups — while leaving genuine links, logins and same-site flows untouched.",
   "author": "Nerdy Prince (https://github.com/Nerdy-Prince)",
   "homepage_url": "https://github.com/Nerdy-Prince/sentinel",

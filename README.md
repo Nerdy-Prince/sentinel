@@ -27,7 +27,16 @@ bugs people hit most:
 
 ![popup](docs/popup.png)
 
-## ✨ What’s new in v4
+## ✨ What’s new
+
+### v4.1 — live settings & human checks
+
+| Problem you felt | v4.1 fix |
+|---|---|
+| Turning the shield off did nothing until I removed and re-added the extension | The MAIN-world patches and the guard are now **switched off instantly** (`deactivate` + teardown); settings written anywhere are applied **live** via `storage.onChanged` — no reload, no re-install. |
+| The Cloudflare “verify you are human” check was swallowed and I was never asked | Human-verification flows (Turnstile, reCAPTCHA, hCaptcha, DataDome, `/cdn-cgi/challenge-platform/`…) are **passed through in both directions**, and a stopped navigation **always** raises a prompt (the silent “stop after 6 blocks” cutoff is gone). |
+
+### v4 — the precision rebuild
 
 | Problem you felt | v4 fix |
 |---|---|
@@ -73,6 +82,7 @@ bugs people hit most:
 | Ad cleanup | ✅ | Removes ad banners, iframes and YouTube ad overlays |
 | Navigation guard mode | Smart | Smart / Ads only / Strict / Off |
 | Pop-ups for allowlisted domains | ❌ | Strict: only allowlisted/safe hosts may open a window |
+| Pass the “not a robot” check | ✅ | Cloudflare/Turnstile/reCAPTCHA/hCaptcha challenge flows are never treated as ads |
 
 **Allowlist:** domains a redirect may go to without asking.
 **Blocklist:** domains that no request or redirect may reach.
@@ -93,11 +103,11 @@ git clone https://github.com/Nerdy-Prince/sentinel.git
 ## 🧪 Tests
 
 ```bash
-# unit tests (no browser) — 38 cases
+# unit tests (no browser) — 44 cases
 node tests/guard.test.js
 node tests/core-parity.test.js
 
-# real end-to-end tests in Chromium (Playwright) — 42 checks
+# real end-to-end tests in Chromium (Playwright) — 49 checks
 npm install          # installs playwright-core once
 node tests/e2e/run.mjs
 ```
@@ -146,17 +156,22 @@ blocking, plus injection, same-site flows, pop-ups, meta-refresh, forms, overlay
 ## فارسی
 
 **سنتینل** سپر حرفه‌ای **ضد ریدایرکت، ضد پاپ‌آپ و ضد تبلیغات** برای Chrome / Chromium
-(Manifest V3) است. نسخهٔ ۴ بازنویسی کامل از صفر است که دو باگ آزاردهندهٔ نسخهٔ ۳ را
-حل می‌کند:
+(Manifest V3) است. نسخهٔ ۴ بازنویسی کامل از صفر است؛ نسخهٔ ۴٫۱ دو مشکل دیگر را حل می‌کند:
 
-> **«اجازه می‌دهم ولی باز بلاک می‌شود.»** → در v4 یک تأیید به‌صورت **کل زنجیرهٔ**
+> **«خاموش کردن هیچ اثری ندارد تا وقتی اکستنشن را حذف و دوباره اضافه کنم.»** → اکنون هر
+> تنظیم (از جمله خاموش/روشن) **درجا و بدون ریلود** روی همهٔ تب‌های باز اعمال می‌شود؛ پچ‌های
+> MAIN-world هم لحظه‌ای برداشته می‌شوند.
+>
+> **«چک کلادفلر (آیا ربات هستی) را بی‌سروصدا می‌خورد و از من هیچ نمی‌پرسد.»** → جریان‌های
+> تأیید انسان (Cloudflare Turnstile، reCAPTCHA، hCaptcha، `/cdn-cgi/challenge-platform/`)
+> در **هر دوجهت** عبور داده می‌شوند، و هر ناوبری متوقف‌شده **همیشه** سؤال را نشان می‌دهد
+> (قطع‌کنندهٔ خاموشِ «بعد از ۶ بلاک ساکت شو» حذف شد).
+
+> **نسخهٔ ۴:** **«اجازه می‌دهم ولی باز بلاک می‌شود.»** → در v4 یک تأیید به‌صورت **کل زنجیرهٔ**
 > ریدایرکت برای چند ثانیه ذخیره می‌شود؛ سایتی که `شروع → واسطه → مقصد` را تکرار کند یک‌بار
 > تأیید می‌شود و بعد رد می‌شود.
->
 > **«ریدایرکت‌های واقعی و تبلیغاتی را نمی‌گیرد.»** → v4 هر کلیک را با **کل مقصد نهایی**
-> (بازکردن همهٔ `?url=`/`?u=`/`?redirect=`) داوری می‌کند، و هر ناوبری را با آنچه **واقعاً
-> انجام دادی**: پرشی که بعد از کلیک به‌جای دیگری برود یا بدون هیچ کلیک بیاید، همان هایجک
-> واقعی است و گرفته می‌شود.
+> (بازکردن همهٔ `?url=`/`?u=`/`?redirect=`) داوری می‌کند.
 
 ### سه حالت
 
@@ -175,8 +190,8 @@ blocking, plus injection, same-site flows, pop-ups, meta-refresh, forms, overlay
 ### تست‌ها
 
 ```bash
-node tests/guard.test.js        # ۳۸ تست واحد
-node tests/e2e/run.mjs           # ۴۲ بررسی سرتاسری در مرورگر واقعی
+node tests/guard.test.js        # ۴۴ تست واحد
+node tests/e2e/run.mjs           # ۴۹ بررسی سرتاسری در مرورگر واقعی
 ```
 
 ---

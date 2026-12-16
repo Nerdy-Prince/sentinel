@@ -4,6 +4,10 @@ import { URL } from 'node:url';
 
 const PORT = Number(process.env.PORT || 8799);
 const HOST = '127.0.0.1';
+// Stand-in for challenges.cloudflare.com. The real host is HSTS-preloaded, so a
+// local http:// mapping to it gets upgraded to https and fails; this host is not
+// preloaded and the guard detects the challenge by its /cdn-cgi/ path anyway.
+const CHALLENGE_HOST = process.env.CHALLENGE_HOST || 'cf-gate.example.net';
 
 const FINAL_PAGE = (marker) => `<!doctype html>
 <html><head><meta charset="utf-8"><title>FINAL::${marker}</title></head>
@@ -112,6 +116,40 @@ const server = http.createServer((req, res) => {
 
   if (u.pathname === '/final.html') return send(FINAL_PAGE(marker));
   if (u.pathname === '/' || u.pathname === '/start' || u.pathname === '/harness.html') return send(START_PAGE);
+
+  // --- Cloudflare "verify you are human" simulation -----------------------
+  // A site page that (as many real sites do) hands the tab off to Cloudflare's
+  // challenge platform on another origin, and the challenge then redirects to
+  // the real destination once the check is done. The guard must never silently
+  // swallow any hop of this flow.
+  if (u.pathname === '/cf') {
+    return send(`<!doctype html><html><head><meta charset="utf-8"><title>CF SITE</title>
+<script>
+  setTimeout(function () {
+    location.href = 'http://${CHALLENGE_HOST}:${PORT}/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=abc&__cf_chl_rt_tk=tok' + Date.now();
+  }, 120);
+</script></head><body><h1>SITE</h1><p>behind cloudflare</p></body></html>`);
+  }
+  if (u.pathname.startsWith('/cdn-cgi/challenge-platform/')) {
+    return send(`<!doctype html><html><head><meta charset="utf-8"><title>Just a moment...</title>
+<script>
+  window.__cfChallengeRendered = true;
+  setTimeout(function () {
+    // Simulate the challenge finishing and sending the tab back to the real site
+    // (a cross-site, no-gesture hop — the exact shape that used to be swallowed).
+    location.href = 'http://127.0.0.1:${PORT}/final.html?marker=cf';
+  }, 900);
+</script></head><body><h1 id="cfq">Verify you are human</h1>
+<div class="cf-turnstile">are you a robot?</div></body></html>`);
+  }
+  if (u.pathname === '/cf-done') return send(FINAL_PAGE('cf'));
+  if (u.pathname === '/cf-samesite') {
+    // Same-site challenge path, as Cloudflare uses on a site's own domain.
+    return send(`<!doctype html><html><head><meta charset="utf-8"><title>Just a moment...</title>
+<script>
+  setTimeout(function () { location.href = '/final.html?marker=cf-same'; }, 700);
+</script></head><body><h1>Verify you are human</h1><div>/cdn-cgi/challenge-platform/</div></body></html>`);
+  }
   if (u.pathname === '/ad.html') return send(`<!doctype html><html><head><title>AD</title></head><body><h1>AD</h1><p>simulated ad</p></body></html>`);
   if (u.pathname === '/beacon') return send('ok', 'text/plain');
   if (u.pathname === '/redirect302') {

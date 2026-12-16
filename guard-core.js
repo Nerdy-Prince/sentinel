@@ -113,6 +113,28 @@
     'urlz.fr', 'surl.li', 'shorturl.gg', 'lean.co', 'ht.ly', 's2r.co'
   ];
 
+  /**
+   * Human-verification / bot-check infrastructure (Cloudflare Turnstile, reCAPTCHA,
+   * hCaptcha, DataDome, PerimeterX…). A redirect through these is a legitimate
+   * "prove you are human" flow, never an ad — so the guard must let the user
+   * through instead of swallowing the hop after the challenge is solved.
+   */
+  const BOT_CHECK_HOSTS = [
+    'challenges.cloudflare.com', 'challenge.cloudflare.com',
+    'challenges.cloudflare.com.cdn.cloudflare.net',
+    'hcaptcha.com', 'newassets.hcaptcha.com', 'js.hcaptcha.com', 'imgs.hcaptcha.com',
+    'recaptcha.net', 'www.recaptcha.net',
+    'captcha-delivery.com', 'geo.captcha-delivery.com',
+    'perimeterx.net', 'captcha.px-cdn.net', 'clients.px-cdn.net',
+    'arkoselabs.com', 'client-api.arkoselabs.com', 'funcaptcha.com',
+    'awswaf.com', '*.token.awswaf.com', 'k-intelligence.kasada.io',
+    'ddos-guard.net', 'check.ddos-guard.net', 'ct.captcha-delivery.com'
+  ];
+
+  // Paths / query keys a challenge flow always carries.
+  const BOT_CHECK_PATH_RE = /(\/cdn-cgi\/challenge-platform\/|\/cdn-cgi\/l\/chk_|\/cdn-cgi\/chk_|\/__cf_chl|__cf_chl_|challenge-platform|\/turnstile\/|\/recaptcha\/|\/hcaptcha\/|funcaptcha|px-captcha|_Incapsula_Resource|\/captcha\/)/i;
+  const BOT_CHECK_TITLE_RE = /(just a moment|verify you are human|are you a robot|checking (if the site connection is secure|your browser)|attention required|one more step|human verification|robot check|ddos-guard|در حال بررسی|آیا ربات)/i;
+
   // Hosts that may open as a pop-up on a genuine user gesture (login, identity,
   // checkout) even when it is a different site.
   const POPUP_SAFE_HINT = [
@@ -218,6 +240,26 @@
     const da = registrableDomain(a);
     const db = registrableDomain(b);
     return Boolean(da) && da === db;
+  }
+
+  /**
+   * Is this URL part of a human-verification flow?
+   *
+   * Matched on the host, the path/query a challenge always uses, or (for the page
+   * we are *leaving*) the challenge page's own URL. Deliberately conservative:
+   * only curated providers and their unmistakable URL shapes.
+   */
+  function isBotCheckUrl(value, base) {
+    const u = toURL(value, base);
+    if (!isHttpURL(u)) return false;
+    const host = u.hostname.toLowerCase();
+    if (hostMatches(host, 'cloudflare.com') && /challenge/i.test(host)) return true;
+    if (matchAny(host, BOT_CHECK_HOSTS)) return true;
+    if (BOT_CHECK_PATH_RE.test(u.pathname)) return true;
+    if (BOT_CHECK_PATH_RE.test(u.search)) return true;
+    // Google's reCAPTCHA lives under google.com/recaptcha — host alone is too broad.
+    if (/(^|\.)google\.com$/.test(host) && /^\/recaptcha\//i.test(u.pathname)) return true;
+    return false;
   }
 
   function isKnownAdHost(host) { return matchAny(host, KNOWN_AD_HOSTS); }
@@ -362,6 +404,12 @@
 
     const host = u.hostname.toLowerCase();
 
+    // A human-verification hop is never an ad. Entering the challenge is allowed
+    // so the check can actually run instead of being bounced back.
+    if (cfg.enabled !== false && cfg.guardBotChecks !== false && isBotCheckUrl(u.href)) {
+      return decision('allow', 'bot-check', u.href, host);
+    }
+
     const forbidden = isForbiddenHost(host, cfg);
     if (forbidden) return decision('block', forbidden, u.href, host);
 
@@ -447,6 +495,12 @@
     }
 
     const host = u.hostname.toLowerCase();
+
+    // CAPTCHA windows (hCaptcha / Turnstile pop-ups) are part of a login flow.
+    if (cfg.enabled !== false && cfg.guardBotChecks !== false && isBotCheckUrl(u.href)) {
+      return decision('allow', 'bot-check', u.href, host);
+    }
+
     const forbidden = isForbiddenHost(host, cfg);
     if (forbidden) return decision('block', forbidden, u.href, host);
 
@@ -501,6 +555,19 @@
 
     // 1. The user's explicit choice always wins.
     if (input.approved === true) return decision('allow', 'approved', toUrl, toHost);
+
+    // 1b. Human-verification flows are always let through.
+    //
+    //     This is the Cloudflare bug: a site hands the tab to
+    //     challenges.cloudflare.com (“verify you are human”), the challenge
+    //     succeeds, and the challenge then redirects to the real page. That exit
+    //     hop is cross-site and has no click gesture, so it used to be classified
+    //     as a hijack and bounced — the user saw the redirect swallowed and was
+    //     never asked anything. Both directions of the flow are exempt.
+    if (cfg.guardBotChecks !== false && !isForbiddenHost(toHost, cfg) &&
+        (isBotCheckUrl(toUrl) || isBotCheckUrl(fromUrl))) {
+      return decision('allow', 'bot-check', toUrl, toHost);
+    }
 
     // 2. Non-http or no previous page: only forbid ad hosts, allow the rest.
     if (input.isNewTab === true || !/^https?:/i.test(fromUrl)) {
@@ -573,6 +640,9 @@
 
   return {
     // knowledge
+    BOT_CHECK_HOSTS: BOT_CHECK_HOSTS,
+    BOT_CHECK_PATH_RE: BOT_CHECK_PATH_RE,
+    BOT_CHECK_TITLE_RE: BOT_CHECK_TITLE_RE,
     STRONG_REDIRECT_KEYS: STRONG_REDIRECT_KEYS,
     WEAK_REDIRECT_KEYS: WEAK_REDIRECT_KEYS,
     KNOWN_AD_HOSTS: KNOWN_AD_HOSTS,
@@ -596,6 +666,7 @@
     isKnownShortener: isKnownShortener,
     isKnownTracker: isKnownTracker,
     isSafePopupHint: isSafePopupHint,
+    isBotCheckUrl: isBotCheckUrl,
     isForbiddenHost: isForbiddenHost,
     // redirects
     looksLikeAbsoluteUrl: looksLikeAbsoluteUrl,

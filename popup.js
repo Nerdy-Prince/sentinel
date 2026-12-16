@@ -6,7 +6,7 @@
 const TOGGLE_IDS = [
   'enabled', 'askBeforeRedirect', 'guardExternalClicks', 'blockPopups',
   'guardMetaRefresh', 'guardForms', 'guardOverlays', 'unwrapRedirectParams',
-  'cosmetics', 'allowWhitelistedPopups'
+  'cosmetics', 'allowWhitelistedPopups', 'guardBotChecks'
 ];
 
 const KIND_LABELS = {

@@ -293,4 +293,61 @@ test('needsPrompt is true only for the ask action', function () {
   assert.equal(C.needsPrompt('https://x.doubleclick.net/y', strict, BASE), false);
 });
 
+/* ------------------------- bot / human checks (v4.1) ------------------------- */
+
+test('isBotCheckUrl recognises Cloudflare, Turnstile and CAPTCHA providers', function () {
+  assert.equal(C.isBotCheckUrl('https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1?ray=abc'), true);
+  assert.equal(C.isBotCheckUrl('https://example.com/cdn-cgi/challenge-platform/x'), true);
+  assert.equal(C.isBotCheckUrl('https://www.google.com/recaptcha/api2/anchor?k=x'), true);
+  assert.equal(C.isBotCheckUrl('https://newassets.hcaptcha.com/captcha/v1/x'), true);
+  assert.equal(C.isBotCheckUrl('https://geo.captcha-delivery.com/captcha/x'), true);
+  assert.equal(C.isBotCheckUrl('https://example.com/article?__cf_chl_rt_tk=abc'), true);
+});
+
+test('isBotCheckUrl does not flag ordinary sites', function () {
+  assert.equal(C.isBotCheckUrl('https://example.com/challenge-of-the-week'), false);
+  assert.equal(C.isBotCheckUrl('https://news.example.net/robot-news'), false);
+  assert.equal(C.isBotCheckUrl('https://github.com/login/oauth/authorize?redirect_uri=x'), false);
+});
+
+test('classifyTarget lets a challenge page through instead of asking', function () {
+  const d = C.classifyTarget('https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b', strict, BASE);
+  assert.equal(d.action, 'allow');
+  assert.equal(d.reason, 'bot-check');
+});
+
+test('classifyNavigation lets the challenge EXIT hop through (the Cloudflare bug)', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  // challenge solved -> redirect to the real site: cross-site, no gesture.
+  const d = C.classifyNavigation({
+    fromUrl: 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b',
+    toUrl: 'https://real-site.example.org/landing',
+    transitionType: 'link', gestureAgeMs: -1, gestureHost: ''
+  }, cfg);
+  assert.equal(d.action, 'allow');
+  assert.equal(d.reason, 'bot-check');
+  // entering the challenge from the site is fine too
+  const enter = C.classifyNavigation({
+    fromUrl: 'https://real-site.example.org/page',
+    toUrl: 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b',
+    transitionType: 'link'
+  }, cfg);
+  assert.equal(enter.action, 'allow');
+});
+
+test('classifyNavigation still asks for a genuine no-gesture cross-site hop', function () {
+  const cfg = Object.assign({}, strict, { navGuardMode: 'smart', guardNavigation: true });
+  const d = C.classifyNavigation({
+    fromUrl: 'https://a.com/x', toUrl: 'https://b.com/y', transitionType: 'link'
+  }, cfg);
+  assert.equal(d.action, 'ask');
+  assert.equal(d.reason, 'auto-redirect');
+});
+
+test('classifyPopup allows a CAPTCHA window on a gesture', function () {
+  const d = C.classifyPopup('https://newassets.hcaptcha.com/captcha/v1/x', strict, GH, { userActivated: true });
+  assert.equal(d.action, 'allow');
+  assert.equal(d.reason, 'bot-check');
+});
+
 console.log('\n' + passed + '/' + passed + ' tests passed · Nerdy Prince \uD83D\uDC51');

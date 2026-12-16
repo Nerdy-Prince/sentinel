@@ -4,6 +4,48 @@ All notable changes to **Nerdy Prince · Sentinel** are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.1.0] — 2026-12-16
+
+**Live settings + human checks.** Two long-standing complaints, both fixed for good.
+
+### Fixed
+- **“Turning it off does nothing until I remove and re-add the extension.”** The
+  MAIN-world patches (`window.open`, `form.submit()`, meta-refresh, link hardening)
+  were installed once at `document_start` and never removed, and no context reacted
+  to a settings change, so an open tab kept the settings it booted with.
+  - `injected.js` now installs those patches **only while the shield is on** and
+    restores the native APIs the moment it is turned off (`syncPatches()`).
+  - `content.js` arms/disarms its listeners from `applySettings()` and exposes a
+    teardown that also closes open prompts and stops cosmetic cleanup.
+  - `service_worker.js` subscribes to `chrome.storage.onChanged`, so a settings
+    write from the popup, the options page or anywhere else is applied **live**
+    (rules, badge and a broadcast to every open tab) — no reload, no re-install.
+  - Turning the master switch off now clears the dynamic DNR rules immediately and
+    broadcasts an explicit `deactivate`; turning it back on restores everything.
+- **Cloudflare “verify you are human” was swallowed with no question.** When a site
+  handed the tab to `challenges.cloudflare.com`, the challenge was solved, and then
+  the challenge redirected back to the real page, that exit hop (cross-site, no
+  gesture) was classified as a hijack and bounced — and because the guard also had a
+  silent “stop after 6 blocks” cutoff, the user was never asked anything.
+  - Human-verification flows (Cloudflare Turnstile/challenge, reCAPTCHA, hCaptcha,
+    DataDome, PerimeterX, Arkose, AWS WAF, DDoS-Guard, `/cdn-cgi/challenge-platform/`)
+    are now recognised (`isBotCheckUrl`) and **allowed in both directions**, so a
+    real challenge runs to completion; only non-challenge hops remain protected.
+  - Removed the silent block cutoff: every stopped navigation now raises the prompt,
+    and the ask is delivered even when a page is restored from the bfcache (a direct
+    `ask-navigation` push with retries, not just the `page-ready` handshake).
+  - Duplicate prompts for the same hop are de-duplicated.
+
+### Added
+- **“Pass the ‘not a robot’ check”** toggle (on by default) and a
+  `guardBotChecks` setting.
+- Unit tests for `isBotCheckUrl`, the challenge target/exit hops and CAPTCHA pop-ups;
+  end-to-end checks for live disable, the Cloudflare flow and live storage sync.
+
+### Tests
+- `node tests/guard.test.js` → **44/44**
+- `node tests/e2e/run.mjs` → **49/49** in real Chromium
+
 ## [4.0.0] — 2026-12-07
 
 **The precision rebuild.** v3 was conservative: it caught the *automatic* redirects a

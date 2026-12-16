@@ -24,6 +24,10 @@
   try { document.documentElement.setAttribute('data-np-content', 'boot'); } catch (e) {}
 
   const IS_TOP = (function () { try { return window.top === window; } catch (e) { return false; } })();
+  const KEY = IS_TOP ? '__npGuardContentTop' : '__npGuardContentFrame';
+  if (window[KEY]) return;
+  window[KEY] = true;
+  window.__npGuardContent = true;
 
   const DEFAULTS = {
     enabled: true,
@@ -37,6 +41,7 @@
     guardOverlays: true,
     cosmetics: true,
     guardNavigation: true,
+    guardBotChecks: true,
     navGuardMode: 'smart',
     allowSameOrigin: true,
     allowSameSite: true,
@@ -245,8 +250,16 @@
     const r = ensureUI();
     if (!r) return;
 
+    // The same stopped navigation can be announced twice (the page-ready
+    // handshake and the worker's direct retry); show one card, not two.
+    const dedupKey = String(info.url || '') + '|' + String(info.reason || '');
+    let duplicate = false;
+    openCards.forEach(function (c) { if (c.__dedupKey === dedupKey) duplicate = true; });
+    if (duplicate) return undefined;
+
     const id = 'np_' + (++promptSeq) + '_' + Date.now().toString(36);
     const card = el('div', 'np-card');
+    card.__dedupKey = dedupKey;
     card.setAttribute('dir', 'rtl');
     if (info.reason === 'known-ad' || info.viaAd || info.reason === 'known-gateway') card.classList.add('np-danger');
 
@@ -546,15 +559,21 @@
     requestApproval({ url: d.url || url, kind: 'blocked-form', reason: d.reason, via: 'form', host: d.host });
   }
 
-  try {
-    window.addEventListener('pointerdown', onPointerDown, true);
-    window.addEventListener('mousedown', onPointerDown, true);
-    window.addEventListener('click', onNavigateEvent, true);
-    window.addEventListener('auxclick', onNavigateEvent, true);
-    document.addEventListener('submit', onSubmit, true);
-    document.documentElement.setAttribute('data-np-content', 'armed');
-  } catch (e) {
-    try { document.documentElement.setAttribute('data-np-content', 'error:' + (e && e.message)); } catch (e2) {}
+  let armed = false;
+
+  function arm() {
+    if (armed) return;
+    armed = true;
+    try {
+      window.addEventListener('pointerdown', onPointerDown, true);
+      window.addEventListener('mousedown', onPointerDown, true);
+      window.addEventListener('click', onNavigateEvent, true);
+      window.addEventListener('auxclick', onNavigateEvent, true);
+      document.addEventListener('submit', onSubmit, true);
+      document.documentElement.setAttribute('data-np-content', 'armed');
+    } catch (e) {
+      try { document.documentElement.setAttribute('data-np-content', 'error:' + (e && e.message)); } catch (e2) {}
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -592,6 +611,7 @@
   ].join(',');
 
   let cosmeticTimer = 0;
+  let cosmeticObserver = null;
 
   function removeAll(selector) {
     try {
@@ -622,11 +642,12 @@
 
   try {
     document.addEventListener('DOMContentLoaded', cleanAds, { once: true });
-    const observer = new MutationObserver(function () {
+    cosmeticObserver = new MutationObserver(function () {
+      if (cfg.enabled === false || cfg.cosmetics === false) return;
       if (cosmeticTimer) return;
       cosmeticTimer = setTimeout(function () { cosmeticTimer = 0; cleanAds(); }, 300);
     });
-    observer.observe(document, { childList: true, subtree: true });
+    cosmeticObserver.observe(document, { childList: true, subtree: true });
   } catch (e) {}
 
   /* ------------------------------------------------------------------ *
@@ -687,6 +708,16 @@
       applySettings(message.settings);
       return undefined;
     }
+    if (message.type === 'deactivate') {
+      const s = Object.assign({}, message.settings || cfg, { enabled: false });
+      applySettings(s);
+      teardown();
+      return undefined;
+    }
+    if (message.type === 'activate') {
+      applySettings(message.settings || Object.assign({}, cfg, { enabled: true }));
+      return undefined;
+    }
     if (message.type === 'nav-guard-blocked') {
       toast('ریدایرکت تبلیغاتی مسدود شد', message.url || '', { openUrl: message.url || '' });
       return undefined;
@@ -720,8 +751,39 @@
     cfg.allowlist = Array.isArray(cfg.allowlist) ? cfg.allowlist.slice() : [];
     cfg.customBlocklist = Array.isArray(cfg.customBlocklist) ? cfg.customBlocklist.slice() : [];
     pushConfig();
-    cleanAds();
+    if (cfg.enabled === false) {
+      teardown();
+    } else {
+      arm();
+      cleanAds();
+    }
   }
+
+  /**
+   * Fully stand down in THIS page: stop intercepting, hide any open prompts and
+   * tell the MAIN world to put its native APIs back. Called when the master switch
+   * is turned off so the change takes effect immediately, without a reload — the
+   * v4 pain point where "off" only worked after removing the extension entirely.
+   */
+  function teardown() {
+    if (!armed) { sendToMain('deactivate', {}); try { document.documentElement.setAttribute('data-np-content', 'off'); } catch (e) {} return; }
+    armed = false;
+    try { window.removeEventListener('pointerdown', onPointerDown, true); } catch (e) {}
+    try { window.removeEventListener('mousedown', onPointerDown, true); } catch (e) {}
+    try { window.removeEventListener('click', onNavigateEvent, true); } catch (e) {}
+    try { window.removeEventListener('auxclick', onNavigateEvent, true); } catch (e) {}
+    try { document.removeEventListener('submit', onSubmit, true); } catch (e) {}
+    try {
+      openCards.forEach(function (card) { card.remove(); });
+      openCards.clear();
+    } catch (e) {}
+    try { if (root) root.textContent = ''; } catch (e) {}
+    try { if (cosmeticTimer) { clearTimeout(cosmeticTimer); cosmeticTimer = 0; } } catch (e) {}
+    try { document.documentElement.setAttribute('data-np-content', 'off'); } catch (e) {}
+    sendToMain('deactivate', {});
+  }
+
+  window.__npTeardown = teardown;
 
   function boot() {
     try {

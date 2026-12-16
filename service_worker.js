@@ -34,6 +34,7 @@ const DEFAULTS = {
   guardOverlays: true,
   cosmetics: true,
   guardNavigation: true,
+  guardBotChecks: true,
   navGuardMode: 'smart',        // 'smart' (recommended) | 'ad' | 'all' | 'off'
   allowSameOrigin: true,
   allowSameSite: true,
@@ -59,6 +60,10 @@ let settings = Object.assign({}, DEFAULTS);
 let stats = Object.assign({}, DEFAULT_STATS);
 let blockedLog = [];
 let flushTimer = null;
+/* tabId -> [timerId,...] — delayed re-delivery of an unanswered ask */
+const askRetries = new Map();
+/* Debounce so a burst of storage writes applies once. */
+let applyTimer = null;
 
 /* tabId -> { lastGood, chain:[], blockCount, blockAt } */
 const tabState = new Map();
@@ -131,10 +136,65 @@ async function loadState() {
   updateBadge();
 }
 
+/*
+ * React to settings written anywhere — most importantly by `chrome.storage.onChanged`
+ * from another extension context (e.g. the options page) or by a `storage.local.set`
+ * the popup made directly. Without this, an open page kept the settings it booted with
+ * until the whole extension was reloaded, which is exactly the reported "the settings
+ * only take effect after I remove and re-add the extension" bug.
+ */
+async function onStorageChanged(changes, area) {
+  if (area !== 'local' || !changes || !changes.settings) return;
+  const stored = changes.settings.newValue;
+  if (!stored) return;
+  settings = Object.assign({}, DEFAULTS, stored);
+  settings.allowlist = cleanDomainList(settings.allowlist);
+  settings.customBlocklist = cleanDomainList(settings.customBlocklist);
+  await applyAll();
+  updateBadge();
+  await broadcastSettings();
+}
+
+try { chrome.storage.onChanged.addListener(function (changes, area) { onStorageChanged(changes, area).catch(function () {}); }); } catch (e) {}
+
 async function saveSettings() {
   await chrome.storage.local.set({ settings: settings });
   await applyAll();
   await broadcastSettings();
+}
+
+/** Cancel any pending re-delivery of an ask for a tab. */
+function clearAskRetries(tabId) {
+  const timers = askRetries.get(tabId);
+  if (!timers) return;
+  timers.forEach(function (t) { clearTimeout(t); });
+  askRetries.delete(tabId);
+}
+
+/**
+ * Deliver the approval question for a stopped navigation to the page.
+ *
+ * Retried a few times because the content script may not be ready yet (it can be
+ * mid-load, or the page can be restored from the bfcache without a fresh boot).
+ * Every attempt is an explicit question; we never fall through to a silent block.
+ */
+function deliverAsk(tabId, payload) {
+  clearAskRetries(tabId);
+  const timers = [];
+  const fire = function () {
+    chrome.tabs.sendMessage(tabId, {
+      type: 'ask-navigation',
+      url: payload.url,
+      reason: payload.reason,
+      host: payload.host,
+      kind: 'navigation-guard'
+    }, function () { /* read chrome.runtime.lastError to keep the channel quiet */ });
+  };
+  fire();
+  [400, 1200, 2600].forEach(function (delay) {
+    timers.push(setTimeout(fire, delay));
+  });
+  askRetries.set(tabId, timers);
 }
 
 function updateBadge() {
@@ -230,6 +290,17 @@ async function broadcastSettings() {
     for (const tab of tabs) {
       if (!tab.id) continue;
       chrome.tabs.sendMessage(tab.id, { type: 'settings-updated', settings: settings }).catch(function () {});
+    }
+  } catch (e) {}
+}
+
+/** Explicitly tell every content script to engage or fully stand down. */
+async function broadcastToggle(enabled) {
+  try {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs) {
+      if (!tab.id) continue;
+      chrome.tabs.sendMessage(tab.id, { type: enabled ? 'activate' : 'deactivate', settings: settings }).catch(function () {});
     }
   } catch (e) {}
 }
@@ -340,9 +411,13 @@ function askNavigation(tabId, toUrl, prev, reason) {
   };
 
   if (prev && /^https?:/i.test(prev)) {
-    // Park the pending ask; deliver it when the previous page signals readiness.
+    // Park the pending ask; deliver it when the previous page signals readiness,
+    // and also push it directly below so a bfcache restore (which never fires a
+    // fresh page-ready) still gets the question instead of a silent swallow.
     pendingAsk.set(tabId, payload);
-    chrome.tabs.update(tabId, { url: prev }).catch(function () {
+    chrome.tabs.update(tabId, { url: prev }).then(function () {
+      deliverAsk(tabId, payload);
+    }).catch(function () {
       showInterstitial(tabId, payload);
     });
   } else {
@@ -370,7 +445,9 @@ function showInterstitial(tabId, payload) {
   st.blockCount = (st.blockCount || 0) + 1;
   st.blockAt = now;
   tabState.set(tabId, st);
-  if (st.blockCount > 6) return; // stop thrashing
+  // Do NOT silently drop further attempts (the old `if (st.blockCount > 6) return`):
+  // that was the real "it ate my redirect and never asked" bug on challenge/thrash
+  // flows. The interstitial is our own page, so re-showing it can never loop.
 
   let target;
   try {
@@ -395,6 +472,16 @@ try {
 
 chrome.tabs.onRemoved.addListener(function (tabId) {
   tabState.delete(tabId); approvals.delete(tabId); gesture.delete(tabId); pendingAsk.delete(tabId);
+  clearAskRetries(tabId);
+});
+
+/* bfcache-safe: clear a tab's transient state when it navigates to a new document. */
+chrome.tabs.onUpdated.addListener(function (tabId, changeInfo) {
+  if (!changeInfo || !changeInfo.url) return;
+  const st = tabState.get(tabId);
+  if (!st) return;
+  st.blockCount = 0;
+  st.blockAt = 0;
 });
 
 try {
@@ -425,7 +512,7 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
     case 'page-ready': {
       // Deliver any pending ask to the freshly-loaded page.
       const ask = tabId >= 0 ? pendingAsk.get(tabId) : null;
-      if (ask && tabId >= 0) pendingAsk.delete(tabId);
+      if (ask && tabId >= 0) { pendingAsk.delete(tabId); clearAskRetries(tabId); }
       sendResponse({ ask: ask || null, settings: settings });
       return undefined;
     }
@@ -470,7 +557,10 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
       settings.allowlist = cleanDomainList(settings.allowlist);
       settings.customBlocklist = cleanDomainList(settings.customBlocklist);
       settings.schemaVersion = SCHEMA_VERSION;
-      saveSettings().then(function () { sendResponse({ ok: true, settings: settings }); }).catch(function (e) {
+      saveSettings().then(function () {
+        broadcastToggle(settings.enabled !== false);
+        sendResponse({ ok: true, settings: settings });
+      }).catch(function (e) {
         sendResponse({ ok: false, error: String((e && e.message) || e) });
       });
       return true;

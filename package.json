@@ -1,6 +1,6 @@
 {
   "name": "sentinel",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Sentinel — precise anti-redirect, anti-popup and ad shield for Chrome/Chromium (MV3) by Nerdy Prince.",
   "private": true,
   "repository": {

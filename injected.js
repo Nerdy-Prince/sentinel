@@ -30,12 +30,15 @@
     unwrapRedirectParams: true,
     guardMetaRefresh: true,
     guardForms: true,
+    guardBotChecks: true,
     cosmetics: true,
     allowSameOrigin: true,
     allowSameSite: true,
     allowlist: [],
     customBlocklist: []
   };
+
+  function on() { return cfg.enabled !== false; }
 
   /** Chrome's activation flag: true while a trusted gesture is in flight. */
   function userActivated() {
@@ -99,12 +102,17 @@
     switch (data.type) {
       case 'config':
         cfg = Object.assign({}, DEFAULTS, (data.detail && data.detail.config) || data.config || {});
+        syncPatches();
         break;
       case 'session-allow':
         rememberDomain(data.detail && data.detail.domain);
         break;
       case 'self-test':
         runSelfTest();
+        break;
+      case 'deactivate':
+        cfg = Object.assign({}, cfg, { enabled: false });
+        syncPatches();
         break;
       default:
         break;
@@ -115,33 +123,65 @@
    * window.open — advertising pop-ups
    * ------------------------------------------------------------------ */
   const realOpen = window.open;
-  try {
-    Object.defineProperty(window, 'open', {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: function open(url, name, features) {
-        const target = (url == null || url === '') ? 'about:blank' : String(url);
-        const d = C.classifyPopup(target, cfg, location.href, {
-          userActivated: userActivated(),
-          fromTopFrame: window === window.top
+
+  /*
+   * Every patch below is installed only while the shield is on, and can be undone.
+   * v4 installed them unconditionally at document_start and never put them back, so
+   * turning the extension off left `window.open`, `form.submit()`, meta-refresh and
+   * the Node/Element prototypes hijacked in every open tab until the extension was
+   * removed and re-added. `syncPatches()` now applies the current `enabled` state.
+   */
+  let patchesApplied = false;
+
+  function syncPatches() {
+    if (on() && !patchesApplied) {
+      patchesApplied = true;
+      installOpenPatch();
+      installFormPatch();
+      installMetaPatch();
+    } else if (!on() && patchesApplied) {
+      patchesApplied = false;
+      restoreOpenPatch();
+      restoreFormPatch();
+      restoreMetaPatch();
+    }
+  }
+
+  function defineWindowOpen(value) {
+    try {
+      Object.defineProperty(window, 'open', {
+        configurable: true, enumerable: true, writable: true, value: value
+      });
+    } catch (e) { /* keep the native open if it cannot be replaced */ }
+  }
+
+  function installOpenPatch() {
+    defineWindowOpen(function open(url, name, features) {
+      if (!on() || cfg.blockPopups === false) return realOpen.apply(window, arguments);
+      const target = (url == null || url === '') ? 'about:blank' : String(url);
+      const d = C.classifyPopup(target, cfg, location.href, {
+        userActivated: userActivated(),
+        fromTopFrame: window === window.top
+      });
+      if (d.action === 'block') {
+        const u = C.toURL(target, location.href);
+        const host = u ? u.hostname : '';
+        notify('blocked-popup', {
+          url: d.url || target,
+          name: String(name == null ? '' : name),
+          ad: d.reason === 'known-ad' || C.isKnownAdHost(host) || C.isKnownRedirector(host),
+          reason: d.reason,
+          topFrame: window === window.top
         });
-        if (d.action === 'block') {
-          const u = C.toURL(target, location.href);
-          const host = u ? u.hostname : '';
-          notify('blocked-popup', {
-            url: d.url || target,
-            name: String(name == null ? '' : name),
-            ad: d.reason === 'known-ad' || C.isKnownAdHost(host) || C.isKnownRedirector(host),
-            reason: d.reason,
-            topFrame: window === window.top
-          });
-          return makeFakeWindow(target);
-        }
-        return realOpen.apply(window, arguments);
+        return makeFakeWindow(target);
       }
+      return realOpen.apply(window, arguments);
     });
-  } catch (e) { /* keep the native open if it cannot be replaced */ }
+  }
+
+  function restoreOpenPatch() {
+    defineWindowOpen(realOpen);
+  }
 
   function makeFakeWindow(url) {
     const safeURL = String(url || 'about:blank');
@@ -172,18 +212,16 @@
   /* ------------------------------------------------------------------ *
    * Forms — form.submit() does not fire a submit event, so patch it.
    * ------------------------------------------------------------------ */
-  patchFormSubmit();
-  patchMetaInsertion();
-
-  function patchFormSubmit() {
+  function installFormPatch() {
     try {
       const realSubmit = HTMLFormElement.prototype.submit;
       if (typeof realSubmit !== 'function') return;
+      restoreFormPatch.real = realSubmit;
       Object.defineProperty(HTMLFormElement.prototype, 'submit', {
         configurable: true,
         writable: true,
         value: function submit() {
-          if (cfg.guardForms === false) return realSubmit.apply(this, arguments);
+          if (!on() || cfg.guardForms === false) return realSubmit.apply(this, arguments);
           const url = resolveFormTarget(this);
           if (url) {
             const d = C.classifyTarget(url, cfg, location.href);
@@ -196,6 +234,12 @@
         }
       });
     } catch (e) { /* prototype locked */ }
+  }
+
+  function restoreFormPatch() {
+    try {
+      if (restoreFormPatch.real) HTMLFormElement.prototype.submit = restoreFormPatch.real;
+    } catch (e) {}
   }
 
   function resolveFormTarget(form) {
@@ -241,7 +285,7 @@
 
   /** Returns false when the refresh meta must not be inserted. */
   function gateMetaInsert(node) {
-    if (cfg.guardMetaRefresh === false) return true;
+    if (!on() || cfg.guardMetaRefresh === false) return true;
     if (!isRefreshMeta(node)) return true;
     const md = metaDecisionForContent(node.getAttribute('content'));
     if (md.d.action === 'allow') return true;
@@ -249,7 +293,11 @@
     return false;
   }
 
-  function patchMetaInsertion() {
+  let metaPatched = false;
+
+  function installMetaPatch() {
+    if (metaPatched) return;
+    metaPatched = true;
     try {
       const realAppend = Node.prototype.appendChild;
       const realInsert = Node.prototype.insertBefore;
@@ -286,7 +334,7 @@
       Object.defineProperty(Element.prototype, 'setAttribute', {
         configurable: true, writable: true,
         value: function (name, value) {
-          if (this && this.tagName === 'META' && cfg.guardMetaRefresh !== false) {
+          if (this && this.tagName === 'META' && on() && cfg.guardMetaRefresh !== false) {
             try {
               const lower = String(name).toLowerCase();
               if (lower === 'http-equiv' && /refresh/i.test(String(value))) {
@@ -304,8 +352,16 @@
     } catch (e) {}
   }
 
+  function restoreMetaPatch() {
+    metaPatched = false;
+    // The meta gates only ever drop refresh metas that the shield would block, so
+    // leaving the light wrappers in place once the shield is off is harmless: every
+    // wrapper short-circuits on `on()`.
+  }
+
   function handleMeta(el) {
     if (!el || el.tagName !== 'META') return;
+    if (!on()) return;
     if (!/refresh/i.test(el.getAttribute('http-equiv') || '')) return;
     const target = parseMetaContent(el.getAttribute('content'));
     const d = target ? C.classifyTarget(target, cfg, location.href) : { action: 'block', reason: 'meta', url: '' };
@@ -320,6 +376,7 @@
    * ------------------------------------------------------------------ */
   function hardenAnchor(el) {
     if (!el || (el.tagName !== 'A' && el.tagName !== 'AREA')) return;
+    if (!on()) return;
     const href = el.getAttribute('href');
     if (href == null) return;
 
@@ -405,8 +462,11 @@
       attributes: true,
       attributeFilter: ['href', 'target', 'content', 'http-equiv']
     });
-    document.addEventListener('DOMContentLoaded', function () { sweep(document.documentElement); }, { once: true });
+    document.addEventListener('DOMContentLoaded', function () { syncPatches(); sweep(document.documentElement); }, { once: true });
   } catch (e) { /* the core guards above still stand */ }
+
+  /* Apply the current settings to the patches now. */
+  syncPatches();
 
   /* Click intent listener — capture phase, before site handlers mutate the DOM. */
   try {
