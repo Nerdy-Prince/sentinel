@@ -3,7 +3,7 @@
 <p align="center">
   <img alt="Manifest" src="https://img.shields.io/badge/Manifest-V3-56e1c0?style=flat-square">
   <img alt="Version" src="https://img.shields.io/badge/version-4.0.0-57d999?style=flat-square">
-  <a href="https://github.com/Nerdy-Prince/sentinel/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-ffd98a?style=flat-square"></a>
+  <a href="https://github.com/Nerdy-Prince/sentinel/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MITNC-1.0-blue
   <a href="https://github.com/Nerdy-Prince"><img alt="Author" src="https://img.shields.io/badge/by-Nerdy%20Prince-ffcf6b?style=flat-square"></a>
   <a href="https://x.com/Nerdy_Prince1"><img alt="X" src="https://img.shields.io/badge/X-%40Nerdy_Prince1-000000?style=flat-square&logo=x&logoColor=white"></a>
 </p>
