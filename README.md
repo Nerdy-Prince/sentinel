@@ -1,3 +1,5 @@
+![Sentinel — Redirect & pop-up protection](.github/np/banner.png)
+
 # 👑 Nerdy Prince · Sentinel
 
 <p align="center">
