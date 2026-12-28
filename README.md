@@ -1,6 +1,8 @@
-![Sentinel — Redirect & pop-up protection](.github/np/banner.png)
+# <img src=".github/np/logo.svg" width="44" height="44" align="absmiddle" alt=""> Sentinel
 
-# 👑 Nerdy Prince · Sentinel
+Sentinel detects attempts to send a click somewhere other than the link you chose. It targets unwanted redirects and ad pop-ups while allowing ordinary navigation.
+
+![Sentinel — Redirect & pop-up protection](.github/np/banner.png)
 
 <p align="center">
   <img alt="Manifest" src="https://img.shields.io/badge/Manifest-V3-56e1c0?style=flat-square">
